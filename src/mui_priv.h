@@ -14,6 +14,7 @@
 #pragma once
 
 #include "mui.h"
+#include "libfdt.h"
 
 // private, used my mui_draw() -- do not use outside of this context
 void
@@ -118,11 +119,7 @@ mui_menutitle_get_part_locations(
 		mui_menu_item_t *	item,
 		c2_rect_t * 		out);
 
-// return true if window win is the menubar
-bool
-mui_menubar_window(
-		mui_window_t * win);
-
+// Note: mui_menubar_window is now public in mui.h
 
 void
 mui_refqueue_init(
@@ -130,3 +127,9 @@ mui_refqueue_init(
 uint
 mui_refqueue_dispose(
 		mui_refqueue_t *queue);
+
+bool
+mui_cdef_default(
+		struct mui_control_t * 	c,
+		uint8_t 	what,
+		void * 		param);

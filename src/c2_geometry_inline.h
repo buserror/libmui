@@ -204,41 +204,71 @@ c2_rect_union(
 	return r;
 }
 
-static c2_rect_t
+/*
+ * These all return 'r' positioned relative to 'mark' plus/minus 'margin'
+ */
+static __attribute__((warn_unused_result)) c2_rect_t
 c2_rect_left_of(
-		c2_rect_t * r,
+		const c2_rect_t * r,
 		int mark,
 		int margin)
 {
-	c2_rect_offset(r, -r->l + mark - c2_rect_width(r) - margin, 0);
-	return *r;
+	c2_rect_t t = *r;
+	c2_rect_offset(&t, -t.l + mark - c2_rect_width(&t) - margin, 0);
+	return t;
 }
-static c2_rect_t
+static __attribute__((warn_unused_result)) c2_rect_t
 c2_rect_right_of(
-		c2_rect_t * r,
+		const c2_rect_t * r,
 		int mark,
 		int margin)
 {
-	c2_rect_offset(r, -r->l + mark + margin, 0);
-	return *r;
+	c2_rect_t t = *r;
+	c2_rect_offset(&t, -t.l + mark + margin, 0);
+	return t;
 }
-static c2_rect_t
+static __attribute__((warn_unused_result)) c2_rect_t
 c2_rect_top_of(
-		c2_rect_t * r,
+		const c2_rect_t * r,
 		int mark,
 		int margin)
 {
-	c2_rect_offset(r, 0, -r->t + mark - c2_rect_height(r) - margin);
-	return *r;
+	c2_rect_t t = *r;
+	c2_rect_offset(&t, 0, -t.t + mark - c2_rect_height(&t) - margin);
+	return t;
 }
-static c2_rect_t
+static __attribute__((warn_unused_result)) c2_rect_t
 c2_rect_bottom_of(
-		c2_rect_t * r,
+		const c2_rect_t * r,
 		int mark,
 		int margin)
 {
-	c2_rect_offset(r, 0, -r->t + mark + margin);
-	return *r;
+	c2_rect_t t = *r;
+	c2_rect_offset(&t, 0, -t.t + mark + margin);
+	return t;
 }
-
+// return a version of 'r' centered vertically on 'reference' plus/minus 'delta'
+static __attribute__((warn_unused_result)) c2_rect_t
+c2_rect_middle_of(
+		const c2_rect_t * r,
+		const c2_rect_t * reference,
+		int delta )
+{
+	c2_rect_t t = *r;
+	c2_coord_t mark = reference->t + (c2_rect_height(reference) / 2) + delta;
+	c2_rect_offset(&t, 0, -t.t + mark - (c2_rect_height(&t) / 2));
+	return t;
+}
+// return a version of 'r' centered horizontally on 'reference' plus/minus 'delta'
+static __attribute__((warn_unused_result)) c2_rect_t
+c2_rect_center_of(
+		const c2_rect_t * r,
+		const c2_rect_t * reference,
+		int delta )
+{
+	c2_rect_t t = *r;
+	c2_coord_t mark = reference->l + (c2_rect_width(reference) / 2) + delta;
+	c2_rect_offset(&t, -t.l + mark - (c2_rect_width(&t) / 2), 0);
+	return t;
+}
 #endif /* C2_GEOMETRY_INLINE_H_ */

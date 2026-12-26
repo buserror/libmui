@@ -55,7 +55,7 @@ mui_menuitem_get_part_locations(
 		mui_menu_item_t *	item,
 		c2_rect_t  			out[MUI_MENUITEM_PART_COUNT])
 {
-	mui_font_t * main = mui_font_find(ui, "main");
+	mui_font_t * main = mui_font_find(ui, "main", 0);
 	const int margin_right	= main->size / 3;
 	const int margin_left	= main->size;
 
@@ -72,7 +72,7 @@ mui_menuitem_get_part_locations(
 
 	/* An icon shifts the title right, a 'mark' doesn't */
 	if (item->icon[0]) {
-		mui_font_t * icons = mui_font_find(ui, "icon_small");
+		mui_font_t * icons = mui_font_find(ui, "icon_small", 0);
 		mui_font_text_measure(icons, item->icon, &m);
 		title.l += 6;
 		c2_pt_t loc = title.tl;
@@ -106,7 +106,7 @@ mui_menutitle_get_part_locations(
 		mui_menu_item_t *	item,
 		c2_rect_t * 		out)
 {
-	mui_font_t * main = mui_font_find(ui, "main");
+	mui_font_t * main = mui_font_find(ui, "main", 0);
 	const int margin = main->size / 3;
 
 	for (int i = 0; i < MUI_MENUTITLE_PART_COUNT; i++)
@@ -147,7 +147,7 @@ mui_menutitle_draw(
 	c2_rect_t f = c->frame;
 	c2_rect_offset(&f, win->content.l, win->content.t);
 
-	mui_font_t * main = mui_font_find(win->ui, "main");
+	mui_font_t * main = mui_font_find(win->ui, "main", 0);
 
 	c2_rect_t loc[MUI_MENUTITLE_PART_COUNT];
 	mui_menuitem_control_t *mic = (mui_menuitem_control_t*)c;
@@ -201,7 +201,7 @@ mui_menuitem_draw(
 	mui_drawable_clip_push(dr, &f);
 	struct cg_ctx_t * cg = mui_drawable_get_cg(dr);
 
-	mui_font_t * main = TAILQ_FIRST(&win->ui->fonts);
+	mui_font_t * main = mui_control_get_font(c);
 	if (c->title && c->title[0] != '-') {
 		c2_rect_t loc[MUI_MENUITEM_PART_COUNT];
 		mui_menuitem_control_t *mic = (mui_menuitem_control_t*)c;
@@ -216,7 +216,7 @@ mui_menuitem_draw(
 			cg_fill(cg);
 		}
 		if (mic->item.icon[0]) {
-			mui_font_t * icons = mui_font_find(win->ui, "icon_small");
+			mui_font_t * icons = mui_font_find(win->ui, "icon_small", 0);
 			mui_font_text_draw(icons, dr,
 					loc[0].tl, mic->item.icon, 0,
 					mui_control_color[state].text);
@@ -261,8 +261,8 @@ mui_popuptitle_draw(
 	}
 	c2_rect_offset(&f, win->content.l, win->content.t);
 
-	mui_font_t * main = TAILQ_FIRST(&win->ui->fonts);
-	mui_font_t * icons = mui_font_find(win->ui, "icon_small");
+	mui_font_t * main = mui_control_get_font(c);
+	mui_font_t * icons = mui_font_find(win->ui, "icon_small", 0);
 	uint32_t state = mui_control_get_state(c);
 
 	mui_drawable_clip_push(dr, &f);
@@ -284,17 +284,20 @@ mui_popuptitle_draw(
 
 	if (pop->menu.count) {
 		mui_menu_item_t item = pop->menu.e[c->value];
-		c2_rect_t loc[MUI_MENUITEM_PART_COUNT];
-		c2_rect_offset(&f, 0, -1);
-		mui_menuitem_get_part_locations(win->ui, &f, &item, loc);
+		if (item.title || item.icon[0]) {
+			c2_rect_t loc[MUI_MENUITEM_PART_COUNT];
+			c2_rect_offset(&f, 0, -1);
+			mui_menuitem_get_part_locations(win->ui, &f, &item, loc);
 
-		if (item.icon[0])
-			mui_font_text_draw(icons, dr,
-					loc[0].tl, item.icon, 0,
-					mui_control_color[state].text);
-		mui_font_text_draw(main, dr,
-				loc[1].tl, item.title, 0,
-				mui_control_color[state].text);
+			if (item.icon[0])
+				mui_font_text_draw(icons, dr,
+						loc[0].tl, item.icon, 0,
+						mui_control_color[state].text);
+			if (item.title)
+				mui_font_text_draw(main, dr,
+						loc[1].tl, item.title, 0,
+						mui_control_color[state].text);
+		}
 	}
 	// up/down arrow
 	mui_font_text_draw(icons, dr,
@@ -318,7 +321,7 @@ mui_popupmark_draw(
 	}
 	c2_rect_offset(&f, win->content.l, win->content.t);
 
-	mui_font_t * main = mui_font_find(win->ui, "main");
+	mui_font_t * main = mui_font_find(win->ui, "main", 0);
 	uint32_t state = mui_control_get_state(c);
 
 	mui_drawable_clip_push(dr, &f);

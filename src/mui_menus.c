@@ -11,82 +11,28 @@
 
 #include "mui.h"
 #include "mui_priv.h"
+#include "mui_menus_priv.h" // Include private header
+#include "mui/mui_control_group.h"
 #include "cg.h"
 
 #ifndef D
-#define D(_x) //_x
+#define D(_x) // _x
 #endif
 
-enum {
-	MUI_CONTROL_MENUTITLE			= FCC('m','t','i','t'),
-	MUI_CONTROL_MENUITEM			= FCC('m','i','t','m'),
-	MUI_CONTROL_SUBMENUITEM			= FCC('s','m','i','t'),
-	MUI_CONTROL_POPUP				= FCC('p','o','p','u'),
-	MUI_CONTROL_POPUP_MARK			= FCC('p','o','p','m'),
-};
-
-/* These are *window action* -- parameter 'target' is a mui_menu_t* */
-enum mui_menu_action_e {
-	MUI_MENU_ACTION_NONE 			= 0,
-	MUI_MENU_ACTION_OPEN			= FCC('m','e','n','o'),
-	MUI_MENU_ACTION_CLOSE			= FCC('m','e','n','c'),
-	MUI_MENU_ACTION_SELECT			= FCC('m','e','n','s'),
-	// BEFORE a menu/submenu get opened/created
-	MUI_MENU_ACTION_PREPARE 		= FCC('m','e','p','r'),
-};
 
 struct mui_menu_control_t;
 struct mui_menubar_t;
 
 
-typedef struct mui_menu_t {
-	mui_window_t 			win;
-	uint					click_inside : 1,
-							drag_ev : 1,
-							timer_call_count : 2; 	// used by mui_menu_close_timer_cb
-	mui_control_ref_t		highlighted;	// mui_menuitem_control_t *
-	mui_time_t				sub_open_stamp;
-	// currently open menu, if any
-	mui_control_ref_t 		sub;		// mui_menu_control_t *
-	mui_window_ref_t		menubar;	// mui_menubar_t * window
-} mui_menu_t;
 
-typedef struct mui_menubar_t {
-	mui_window_t 			win;
-	uint					click_inside : 1,
-							drag_ev : 1,
-							was_highlighted : 1,
-							timer_call_count : 2; 	// used by mui_menu_close_timer_cb
-
-	// currently open menu title
-	mui_control_ref_t		selected_title;		// mui_menu_control_t *
-	// keep track of the menus, and their own submenus as they are being opened
-	// this is to keep track of the 'hierarchy' of menus, so that we can close
-	// them all when the user clicks outside of them, or release the mouse.
-	mui_window_ref_t 		open[8];
-	uint 					open_count;
-	bool 					delayed_closing;
-} mui_menubar_t;
-
-/* These are *control action* -- parameter is a menu title or popup,
- * parameter is a mui_menu_control_t*
- */
-enum mui_menu_control_action_e {
-	MUI_MENU_CONTROL_ACTION_NONE 		= 0,
-	// called *before* the window is opened, you can change the items state/list
-	MUI_MENU_CONTROL_ACTION_PREPARE 	= FCC('m','c','p','r'),
-	// when an item is selected.
-	MUI_MENU_CONTROL_ACTION_SELECT		= FCC('m','c','s','l'),
-};
-
-
-static mui_window_t *
+ mui_window_t *
 _mui_menu_create(
 		mui_t *					ui,
 		mui_menubar_t * 		mbar,
+		mui_menu_t * 			parent,
 		c2_pt_t 				origin,
 		mui_menu_item_t* 		items );
-static void
+ void
 mui_menu_close(
 		mui_window_t * win );
 static bool
@@ -99,18 +45,11 @@ mui_wdef_menubar(
 		struct mui_window_t * 	win,
 		uint8_t 				what,
 		void * 					param);
-static bool
-mui_cdef_popup(
-		struct mui_control_t * 	c,
-		uint8_t 				what,
-		void * 					param);
-
-#define MUI_MENU_CLOSE_BLINK_DELAY 	(MUI_TIME_SECOND / 20)
 
 
 // The menu bar title is a control, reset it's state to normal, and close
 // any open menus (and their submenus, if any)
-static bool
+ bool
 _mui_menubar_close_menu(
 		mui_menubar_t *mbar )
 {
@@ -130,11 +69,41 @@ _mui_menubar_close_menu(
 		mui_window_deref(&mbar->open[i]);
 	}
 	mbar->open_count = 0;
+	mui_window_action(&mbar->win, MUI_MENUBAR_ACTION_CLOSE, NULL);
+	return true;
+}
+
+bool
+mui_menubar_open_menu(
+		mui_window_t *	win,
+		mui_control_t * c )
+{
+	mui_menubar_t * mbar = (mui_menubar_t *)win;
+	if (!c || c->type != MUI_CONTROL_MENUTITLE)
+		return false;
+	if (mbar->selected_title.control == c)
+		return true;
+	if (mbar->selected_title.control)
+		_mui_menubar_close_menu(mbar);
+
+	mui_control_ref(&mbar->selected_title, c, FCC('s','e','l','t'));
+	mui_control_set_state(c, MUI_CONTROL_STATE_CLICKED);
+
+	mui_menu_control_t *menu = (mui_menu_control_t*)c;
+	c2_pt_t where = C2_PT(c->frame.l, win->content.b);
+	mui_window_t *new = _mui_menu_create(
+			win->ui, mbar, NULL, where,
+			menu->menu.e);
+	mui_window_ref(&mbar->open[mbar->open_count++], new,
+			FCC('m','e','n','u'));
+	mui_window_ref(&menu->menu_window, new,
+			FCC('m','e','n','u'));
+	mui_window_action(&mbar->win, MUI_MENUBAR_ACTION_OPEN, new);
 	return true;
 }
 
 // close the submenu from a hierarchical menu item
-static bool
+bool
 _mui_menu_close_submenu(
 		mui_menu_t * menu )
 {
@@ -154,7 +123,7 @@ _mui_menu_close_submenu(
 /*
  * This does the blinking of the selected item, and closes the menu
  */
-static mui_time_t
+mui_time_t
 mui_menu_close_timer_cb(
 		struct mui_t * mui,
 		mui_time_t now,
@@ -178,12 +147,15 @@ mui_menu_close_timer_cb(
 	//	mui_menu_close_all(&menu->win);
 		if (menu->menubar.window) {
 			mui_menubar_t * mbar = (mui_menubar_t*)menu->menubar.window;
+			// Make sure delayed closing is reset *before* calling action/close
+			mbar->delayed_closing = false;
 			mui_window_action(&mbar->win,
 						MUI_MENUBAR_ACTION_SELECT, &item->item);
-			mbar->delayed_closing = false;
-			_mui_menubar_close_menu(mbar);
-		} else
+			_mui_menubar_close_menu(mbar); // Close the whole stack
+		} else {
+			// This menu was likely a standalone popup
 			mui_menu_close(&menu->win);
+		}
 		return 0;
 	}
 	return MUI_MENU_CLOSE_BLINK_DELAY;
@@ -191,7 +163,7 @@ mui_menu_close_timer_cb(
 /*
  * This restore the menubar to normal after a keystroke/menu equivalent was hit
  */
-static mui_time_t
+mui_time_t
 mui_menubar_unhighlight_cb(
 		struct mui_t * mui,
 		mui_time_t now,
@@ -235,7 +207,8 @@ mui_menu_action_cb(
 	return 0;
 }
 
-static int
+// Action callback for submenus (triggered by the submenu window)
+int
 mui_submenu_action_cb(
 		mui_window_t *	win,
 		void * 			cb_param,
@@ -253,136 +226,6 @@ mui_submenu_action_cb(
 		}	break;
 	}
 	return 0;
-}
-
-
-static bool
-mui_menubar_handle_mouse(
-		mui_menubar_t * mbar,
-		mui_event_t * ev )
-{
-	mui_window_t * win = &mbar->win;
-
-	bool inside = c2_rect_contains_pt(&win->frame, &ev->mouse.where);
-	mui_control_t * c = inside ?
-							mui_control_locate(win, ev->mouse.where) : NULL;
-	switch (ev->type) {
-		case MUI_EVENT_BUTTONUP: {
-			D(printf("%s up drag %d click in:%d high:%d was:%d\n", __func__,
-						mbar->drag_ev, mbar->click_inside,
-						mbar->selected_title.control ? 1 : 0,
-						mbar->was_highlighted);)
-			if (mbar->drag_ev == 0 && mbar->click_inside) {
-				if (mbar->was_highlighted) {
-					return _mui_menubar_close_menu(mbar);
-				} else
-					mbar->click_inside = false;
-				return true;
-			} else if (mbar->drag_ev == 0 && !mbar->click_inside) {
-				return false;
-			}
-			return _mui_menubar_close_menu(mbar);
-		}	break;
-		case MUI_EVENT_DRAG:
-			if (!mbar->click_inside)
-				break;
-			mbar->drag_ev = 1;
-			// fallthrough
-		case MUI_EVENT_BUTTONDOWN: {
-		//	printf("%s button %d\n", __func__, ev->mouse.button);
-			if (ev->mouse.button > 1)
-				break;
-			// save click, for detecting click+drag vs sticky menus
-			if (ev->type == MUI_EVENT_BUTTONDOWN) {
-				D(printf("%s click inside %d\n", __func__, inside);)
-				mbar->drag_ev = 0;
-				mbar->click_inside = inside;
-				mbar->was_highlighted = mbar->selected_title.control != NULL;
-			}
-			if (c && mui_control_get_state(c) != MUI_CONTROL_STATE_DISABLED) {
-				if (mbar->selected_title.control &&
-							c != mbar->selected_title.control) {
-					_mui_menubar_close_menu(mbar);
-				}
-				mbar->click_inside = true;
-				mui_control_set_state(c, MUI_CONTROL_STATE_CLICKED);
-				mui_menu_control_t *title = (mui_menu_control_t*)c;
-				mui_control_deref(&mbar->selected_title);
-				mui_control_ref(&mbar->selected_title, c, FCC('s','e','l','t'));
-				if (mui_control_get_type(c) == MUI_CONTROL_MENUTITLE) {
-					if (title->menu_window.window == NULL) {
-						mui_window_t *new = _mui_menu_create(
-								win->ui, mbar, C2_PT(c->frame.l, c->frame.b),
-								title->menu.e);
-						mui_window_ref(&title->menu_window, new,
-								FCC('m','e','n','u'));
-					}
-				}
-				return true;
-			}
-		}	break;
-		default:
-			break;
-	}
-	return false;
-}
-
-/*
- * Look into a menu item list for a key_equ match -- also handle
- * recursive submenus, return true the match itself, if found
- */
-static mui_menu_item_t *
-mui_menu_handle_keydown(
-	mui_menu_item_t * items,
-	mui_event_t *ev )
-{
-//	D(printf("%s\n", __func__);)
-	for (int ii = 0; items[ii].title; ii++) {
-		mui_menu_item_t * item = &items[ii];
-		if (item->submenu) {
-			mui_menu_item_t * sub = mui_menu_handle_keydown(item->submenu, ev);
-			if (sub)
-				return sub;
-			continue;
-		}
-		if (!item->key_equ.value || item->disabled)
-			continue;
-		if (mui_event_match_key(ev, item->key_equ)) {
-		//	printf("%s KEY MATCH %s\n", __func__, item->title);
-			return item;
-		}
-	}
-	return NULL;
-}
-
-static bool
-mui_menubar_handle_keydown(
-	mui_menubar_t * mbar,
-	mui_event_t *ev )
-{
-	// iterate all the menus, check any with a key_equ that is
-	// non-zero, if would, highlight that menu (temporarily)
-	// and call the action function witht that menu item. score!
-	mui_window_t * win = &mbar->win;
-	for (mui_control_t * c = TAILQ_FIRST(&win->controls);
-					c; c = TAILQ_NEXT(c, self)) {
-		if (c->type != MUI_CONTROL_MENUTITLE)
-			continue;
-		mui_menu_control_t * title = (mui_menu_control_t*)c;
-	//	printf("%s title %s\n", __func__, c->title);
-		mui_menu_item_t * item = mui_menu_handle_keydown(
-										title->menu.e, ev);
-		if (item) {
-		//	printf("%s KEY MATCH %s\n", __func__, item->title);
-			mui_control_set_state(c, MUI_CONTROL_STATE_CLICKED);
-			mui_window_action(&mbar->win,
-						MUI_MENUBAR_ACTION_SELECT, item);
-			mui_timer_register(win->ui, mui_menubar_unhighlight_cb, mbar,
-					MUI_MENU_CLOSE_BLINK_DELAY);
-			return true;
-		}
-	}
-	return false;
 }
 
 static bool
@@ -409,7 +252,8 @@ mui_wdef_menubar(
 			switch (ev->type) {
 				case MUI_EVENT_BUTTONUP:
 				case MUI_EVENT_DRAG:
-				case MUI_EVENT_BUTTONDOWN: {
+				case MUI_EVENT_BUTTONDOWN:
+				case MUI_EVENT_MOUSEMOVE: {
 					if (mui_menubar_handle_mouse(mbar, ev)) {
 					//	printf("%s handled\n", __func__);
 						return true;
@@ -417,6 +261,8 @@ mui_wdef_menubar(
 				}	break;
 				case MUI_EVENT_KEYDOWN: {
 				//	printf("%s keydown %c\n", __func__, ev->key.key);
+					if (mui_menubar_handle_keynav(mbar, ev))
+						return true;
 					if (mui_menubar_handle_keydown(mbar, ev))
 						return true;
 				}	break;
@@ -424,101 +270,6 @@ mui_wdef_menubar(
 					break;
 			}
 		}	break;
-	}
-	return false;
-}
-
-static bool
-mui_menu_handle_mouse(
-		mui_menu_t * menu,
-		mui_event_t * ev )
-{
-	mui_window_t * win = &menu->win;
-
-//	bool inside = c2_rect_contains_pt(&win->frame, &ev->mouse.where);
-	bool is_front = mui_window_isfront(win);
-	mui_control_t * c = mui_control_locate(win, ev->mouse.where);
-	switch (ev->type) {
-		case MUI_EVENT_BUTTONUP: {
-			D(printf("%s (%s) up drag %d\n", __func__, win->title, menu->drag_ev);)
-			if (menu->drag_ev == 0) {
-		//		return true;
-			}
-			mui_menubar_t * mbar = (mui_menubar_t*)menu->menubar.window;
-			if (menu->highlighted.control &&
-					menu->highlighted.control->type != MUI_CONTROL_SUBMENUITEM) {
-				/*
-				 * This tells the normal closing code that we are
-				 * taking care of the closing with the timer, and not *now*
-				 */
-				if (mbar)
-					mbar->delayed_closing = true;
-				menu->timer_call_count = 0;
-				mui_timer_register(win->ui, mui_menu_close_timer_cb, menu,
-						MUI_MENU_CLOSE_BLINK_DELAY);
-			} else {
-				mui_control_deref(&menu->highlighted);
-				if (mbar)
-					_mui_menubar_close_menu(mbar);
-				else
-					mui_menu_close(win);
-			}
-		}	break;
-		case MUI_EVENT_DRAG:
-			/*
-			 * if we've just opened a submenu, make it 'sticky' for a while
-			 * so that the user can drag the mouse to it without it closing
-			 */
-			if (!is_front &&
-					(mui_get_time() - menu->sub_open_stamp) < (MUI_TIME_SECOND / 2))
-				return false;
-			menu->drag_ev = 1;
-			// fallthrough
-		case MUI_EVENT_BUTTONDOWN: {
-			// save click, for detecting click+drag vs sticky menus
-			if (ev->type == MUI_EVENT_BUTTONDOWN) {
-				menu->drag_ev = 0;
-			}
-		//	printf("%s in:%d c:%s\n", __func__, inside, c ? c->title : "");
-			if (c && mui_control_get_state(c) != MUI_CONTROL_STATE_DISABLED) {
-				if (menu->sub.control && c != menu->sub.control)
-					_mui_menu_close_submenu(menu);
-				if (menu->highlighted.control &&
-							c != menu->highlighted.control)
-					mui_control_set_state(menu->highlighted.control, 0);
-				mui_control_set_state(c, MUI_CONTROL_STATE_CLICKED);
-				mui_control_deref(&menu->highlighted);
-				mui_control_ref(&menu->highlighted, c, FCC('h','i','g','h'));
-				if (c->type == MUI_CONTROL_SUBMENUITEM) {
-					mui_menu_control_t *title = (mui_menu_control_t*)c;
-					if (title->menu_window.window == NULL) {
-						c2_pt_t where = C2_PT(c->frame.r, c->frame.t);
-						c2_pt_offset(&where, win->content.l, win->content.t);
-						mui_window_t *new = _mui_menu_create(
-								win->ui,
-								(mui_menubar_t*)menu->menubar.window, where,
-								title->menu.e);
-						mui_window_ref(&title->menu_window, new,
-								FCC('m','e','n','u'));
-						mui_control_ref(&menu->sub, c,
-								FCC('s','u','b','m'));
-						menu->sub_open_stamp = mui_get_time();
-						mui_window_action(&menu->win, MUI_MENU_ACTION_OPEN,
-												title->menu_window.window);
-						mui_window_set_action(title->menu_window.window,
-												mui_submenu_action_cb, menu);
-					}
-				}
-			} else {
-				if (!menu->sub.control) {
-					if (menu->highlighted.control)
-						mui_control_set_state(menu->highlighted.control, 0);
-					mui_control_deref(&menu->highlighted);
-				}
-			}
-		}	break;
-		default:
-			break;
 	}
 	return false;
 }
@@ -533,6 +284,7 @@ mui_wdef_menu(
 	switch (what) {
 		case MUI_WDEF_DISPOSE: {
 			mui_window_deref(&menu->menubar);
+			mui_window_deref(&menu->parent_menu);
 			_mui_menu_close_submenu(menu);
 		}	break;
 		case MUI_WDEF_DRAW: {
@@ -542,11 +294,40 @@ mui_wdef_menu(
 		}	break;
 		case MUI_WDEF_EVENT: {
 			mui_event_t *ev = param;
+			if (ev->type == MUI_EVENT_BUTTONDOWN) {
+				bool inside = c2_rect_contains_pt(&win->frame, &ev->mouse.where);
+				if (!inside) {
+					// Check if click is on another menu or menubar
+					if (menu->menubar.window) {
+						mui_menubar_t * mbar = (mui_menubar_t *)menu->menubar.window;
+						if (c2_rect_contains_pt(&mbar->win.frame, &ev->mouse.where))
+							return false; // let menubar handle it
+						for (uint i = 0; i < mbar->open_count; i++) {
+							if (mbar->open[i].window && mbar->open[i].window != win &&
+									c2_rect_contains_pt(&mbar->open[i].window->frame, &ev->mouse.where))
+								return false; // click on another open menu
+						}
+					}
+					// it wasn't on any other menu things, so close everything
+					if (menu->menubar.window)
+						_mui_menubar_close_menu((mui_menubar_t*)menu->menubar.window);
+					else
+						mui_menu_close(win);
+					// Event *is* handled by us, we closed the menu.
+					return true;
+				}
+			}
 			switch (ev->type) {
 				case MUI_EVENT_BUTTONUP:
 				case MUI_EVENT_DRAG:
-				case MUI_EVENT_BUTTONDOWN: {
+				case MUI_EVENT_BUTTONDOWN:
+				case MUI_EVENT_MOUSEMOVE:
+				{
 					if (mui_menu_handle_mouse(menu, ev))
+						return true;
+				}	break;
+				case MUI_EVENT_KEYDOWN: {
+					if (mui_menu_handle_keynav(menu, ev))
 						return true;
 				}	break;
 				default:
@@ -557,12 +338,12 @@ mui_wdef_menu(
 	return false;
 }
 
-
+// Create a new menubar window
 mui_window_t *
 mui_menubar_new(
 		mui_t * ui )
 {
-	mui_font_t * main = mui_font_find(ui, "main");
+	mui_font_t * main = mui_font_find(ui, "main", 0);
 	c2_rect_t mbf = C2_RECT_WH(0, 0, ui->screen_size.x, main->size + 4);
 
 //	printf("%s frame %s\n", __func__, c2_rect_as_str(&mbf));
@@ -575,6 +356,7 @@ mui_menubar_new(
 	return &mbar->win;
 }
 
+// Get the global menubar window for a UI instance
 mui_window_t *
 mui_menubar_get(
 		mui_t * ui )
@@ -582,6 +364,7 @@ mui_menubar_get(
 	return ui->menubar.window;
 }
 
+// Check if a window is the menubar
 bool
 mui_menubar_window(
 		mui_window_t * win)
@@ -589,6 +372,82 @@ mui_menubar_window(
 	return win && win->wdef == mui_wdef_menubar;
 }
 
+/* Open the menubar, for example if a certain keystroke is detected.
+ * If target_title is provided and is a valid menu title control,
+ * that specific menu will be opened. Otherwise, the first available
+ * menu title is opened.
+ */
+bool
+mui_menubar_open(
+		mui_t * ui,
+		mui_control_t *target_title )
+{
+	mui_window_t * win = ui->menubar.window;
+	if (!win)
+		return false;
+	mui_menubar_t * mbar = (mui_menubar_t*)win;
+	// If a menu is already open, do nothing (or maybe close it first?)
+	if (mbar->selected_title.control) {
+		// If the requested title is already open, do nothing successfully
+		if (mbar->selected_title.control == target_title)
+			return true;
+		// Otherwise, close the current one before opening the new one
+		_mui_menubar_close_menu(mbar);
+	}
+
+	mui_control_t * c = NULL;
+	// Use the target title if provided and valid
+	if (target_title && target_title->win == win &&
+		target_title->type == MUI_CONTROL_MENUTITLE &&
+		mui_control_get_state(target_title) != MUI_CONTROL_STATE_DISABLED)
+	{
+		c = target_title;
+		D(printf("  %s: Opening target menu title '%s'\n", __func__, c->title);)
+	} else {
+		// Find the first enabled menu title if no valid target provided
+		c = mui_controls_first(&win->controls, MUI_CONTROLS_VISIBLE);
+		while (c && (c->type != MUI_CONTROL_MENUTITLE ||
+					 mui_control_get_state(c) == MUI_CONTROL_STATE_DISABLED)) {
+			c = mui_controls_next(c, MUI_CONTROLS_VISIBLE);
+		}
+		if (c) {
+			D(printf("  %s: Opening first menu for title '%s'\n", __func__, c->title);)
+		}
+	}
+
+	if (!c) { // No enabled menu titles found or provided
+		D(printf("  %s: No valid menu title found/provided to open.\n", __func__);)
+		return false;
+	}
+
+	// Open the menu for the selected title 'c'
+	mui_control_set_state(c, MUI_CONTROL_STATE_CLICKED);
+	mui_menu_control_t *title = (mui_menu_control_t*)c;
+	mui_control_ref(&mbar->selected_title, c, FCC('s','e','l','t'));
+	if (title->menu_window.window == NULL) {
+		mui_window_t *new = _mui_menu_create(
+				win->ui, mbar, NULL, C2_PT(c->frame.l, c->frame.b),
+				title->menu.e);
+		mui_window_ref(&title->menu_window, new, FCC('m','e','n','u'));
+	}
+	return true;
+}
+
+
+// Public function to close any open menus associated with the menubar
+void
+mui_menubar_close(
+		mui_t * ui)
+{
+	mui_window_t * win = ui->menubar.window;
+	if (!win)
+		return;
+	mui_menubar_t * mbar = (mui_menubar_t*)win;
+	_mui_menubar_close_menu(mbar);
+}
+
+
+// Add a simple text menu title to the menubar
 mui_control_t *
 mui_menubar_add_simple(
 		mui_window_t *win,
@@ -596,20 +455,20 @@ mui_menubar_add_simple(
 		uint32_t menu_uid,
 		mui_menu_item_t * items )
 {
-	mui_font_t * main = mui_font_find(win->ui, "main");
+	mui_font_t * main = mui_font_find(win->ui, "main", 0);
 	stb_ttc_measure m = {};
 	mui_font_text_measure(main, title, &m);
 
 	int title_width = m.x1 - m.x0 + (main->size / 2);
 	c2_rect_t title_rect = { .t = 2 };
 
-	mui_control_t * last = TAILQ_LAST(&win->controls, controls);
+	mui_control_t * last = mui_controls_last(&win->controls, MUI_CONTROLS_ALL);
 	if (last) {
 		c2_rect_offset(&title_rect, last->frame.r, 0);
 	} else
 		title_rect.l = 4;
 	title_rect.r = title_rect.l + title_width + 6;
-	title_rect.b = win->content.b + 2;// title_rect.t + m.ascent - m.descent;
+	title_rect.b = title_rect.t + main->size;
 
 	mui_control_t * c = mui_control_new(
 				win, MUI_CONTROL_MENUTITLE, mui_cdef_popup,
@@ -624,16 +483,18 @@ mui_menubar_add_simple(
 	 * from somewhere -- we do not free them either.
 	 */
 	int sub_count = 0;
-	for (int ii = 0; items[ii].title; ii++)
+	for (int ii = 0; items[ii].title || items[ii].color_icon || items[ii].icon[0]; ii++)
 		sub_count++;
 	menu->menu.count = sub_count;
 	menu->menu.e = items;
 	menu->menu.read_only = 1;
 
+	mui_control_inval(c);
 	return c;
 }
 
-/* 'count' can be zero, in which case *requires* NULL termination */
+/* Add a menu title with an icon/complex definition to the menubar.
+ * 'count' can be zero, in which case *requires* NULL termination */
 mui_control_t *
 mui_menubar_add_menu(
 		mui_window_t *		win,
@@ -644,16 +505,17 @@ mui_menubar_add_menu(
 	c2_rect_t parts[MUI_MENUTITLE_PART_COUNT];
 	mui_menutitle_get_part_locations(win->ui, NULL, items, parts);
 
+	mui_font_t * main = mui_font_find(win->ui, "main", 0);
 	int title_width = c2_rect_width(&parts[MUI_MENUTITLE_PART_ALL]);
 	c2_rect_t title_rect = { .t = 2 };
 
-	mui_control_t * last = TAILQ_LAST(&win->controls, controls);
+	mui_control_t * last = mui_controls_last(&win->controls, MUI_CONTROLS_ALL);
 	if (last) {
 		c2_rect_offset(&title_rect, last->frame.r, 0);
 	} else
 		title_rect.l = 4;
 	title_rect.r = title_rect.l + title_width + 6;
-	title_rect.b = win->content.b + 0;// title_rect.t + m.ascent - m.descent;
+	title_rect.b = title_rect.t + main->size;
 
 	mui_control_t * c = mui_control_new(
 				win, MUI_CONTROL_MENUTITLE, mui_cdef_popup,
@@ -668,14 +530,14 @@ mui_menubar_add_menu(
 	 * We do not clone the items, so they must be static
 	 * from somewhere -- we do not free them either.
 	 */
-	int sub_count = count ? count - 1 : 0;
-
-	for (int ii = 1; items[ii].title; ii++)
+	int sub_count = 0;
+	for (int ii = 1; items[ii].title || items[ii].color_icon || items[ii].icon[0]; ii++)
 		sub_count++;
-	menu->menu.count = sub_count ;
+	menu->menu.count = count ? count - 1 : (uint)sub_count;
 	menu->menu.e = items + 1;
 	menu->menu.read_only = 1;
 
+	mui_control_inval(c);
 	return c;
 }
 
@@ -690,14 +552,15 @@ mui_menu_set_title(
 	mui_window_set_title(&menu->menu_window, title);
 }
 #endif
+// Reset the highlight state of all menu titles in the menubar
 mui_window_t *
 mui_menubar_highlight(
 		mui_window_t * win,
 		bool ignored )
 {
 //	mui_menubar_t * mbar = (mui_menubar_t*)win;
-	mui_control_t * c = NULL;
-	TAILQ_FOREACH(c, &win->controls, self) {
+	mui_control_t * c = mui_controls_first(&win->controls, MUI_CONTROLS_ALL);
+	for (; c; c = mui_controls_next(c, MUI_CONTROLS_ALL)) {
 		if (c->type == MUI_CONTROL_MENUTITLE ||
 						mui_control_get_state(c)) {
 			mui_control_set_state(c, 0);
@@ -707,7 +570,7 @@ mui_menubar_highlight(
 }
 
 
-static c2_rect_t
+c2_rect_t
 mui_menu_get_enclosing_rect(
 	mui_t * ui,
 	mui_menu_item_t * items)
@@ -716,9 +579,9 @@ mui_menu_get_enclosing_rect(
 	if (!items)
 		return frame;
 	frame.b = 1;	// space for outside frame
-	mui_font_t * main = mui_font_find(ui, "main");
+	mui_font_t * main = mui_font_find(ui, "main", 0);
 	stb_ttc_measure m = {};
-	for (int i = 0; items[i].title; i++) {
+	for (int i = 0; items[i].title || items[i].color_icon || items[i].icon[0]; i++) {
 		items[i].location = frame.b;
 		if (items[i].title && items[i].title[0] != '-') {
 			mui_font_text_measure(main, items[i].title, &m);
@@ -747,10 +610,11 @@ mui_menu_get_enclosing_rect(
  * Given a list of items, create the actual windows & controls to show
  * it onscreen
  */
-static mui_window_t *
+mui_window_t *
 _mui_menu_create(
 		mui_t *					ui,
 		mui_menubar_t * 		mbar,
+		mui_menu_t * 			parent,
 		c2_pt_t 				origin,
 		mui_menu_item_t * 		items )
 {
@@ -780,6 +644,7 @@ _mui_menu_create(
 								ui, on_screen,
 								mui_wdef_menu, MUI_WINDOW_MENU_LAYER,
 								items[0].title, sizeof(*menu));
+	menu->ignore_up = 1;
 	menu->win.flags.style = MUI_MENU_STYLE_MENU;
 	if (mbar) {
 		mui_window_ref(&mbar->open[mbar->open_count], &menu->win,
@@ -787,9 +652,12 @@ _mui_menu_create(
 		mbar->open_count++;
 		mui_window_ref(&menu->menubar, &mbar->win, FCC('m','b','a','r'));
 	}
+	if (parent) {
+		mui_window_ref(&menu->parent_menu, &parent->win, FCC('p','m','e','n'));
+	}
 	/* Walk all the items in out static structure, and create the controls
 	 * for each of them with their own corresponding item */
-	for (int i = 0; items[i].title; i++) {
+	for (int i = 0; items[i].title || items[i].color_icon || items[i].icon[0]; i++) {
 		mui_menu_item_t * item = &items[i];
 		item->index = i;
 		c2_rect_t title_rect = frame;
@@ -829,7 +697,7 @@ _mui_menu_create(
 	return &menu->win;
 }
 
-static void
+void
 mui_menu_close(
 		mui_window_t * win )
 {
@@ -847,215 +715,3 @@ mui_menu_close(
 }
 
 
-static int
-mui_popupmenu_action_cb(
-		mui_window_t *	win,
-		void * 			cb_param,
-		uint32_t 		what,
-		void * 			param)	// popup control here
-{
-	mui_menu_control_t * pop = cb_param;
-	D(printf("%s %4.4s\n", __func__, (char*)&what);)
-	switch (what) {
-		case MUI_MENU_ACTION_SELECT: {
-			mui_menu_item_t * item = param;
-			pop->item.control.value = item->index;
-			mui_control_inval(&pop->item.control);
-			mui_control_action(&pop->item.control,
-						MUI_CONTROL_ACTION_VALUE_CHANGED, NULL);
-		}	break;
-	}
-	return 0;
-}
-
-static bool
-mui_popupmenu_handle_mouse(
-		mui_menu_control_t * pop,
-		mui_event_t * ev )
-{
-	mui_control_t * c = &pop->item.control;
-	switch (ev->type) {
-		case MUI_EVENT_BUTTONUP: {
-			D(printf("%s up has popup %d\n", __func__,
-					pop->menu_window.window != NULL);)
-			if (pop->menu_window.window) {
-//				mui_menu_close(pop->menu_window);
-				mui_window_deref(&pop->menu_window);
-			}
-			mui_control_set_state(c, 0);
-		}	break;
-		case MUI_EVENT_BUTTONDOWN: {
-			mui_control_set_state(c,
-					ev->type != MUI_EVENT_BUTTONUP ?
-							MUI_CONTROL_STATE_CLICKED : 0);
-			if (!pop->menu_window.window && pop->menu.e) {
-				c2_pt_t loc = pop->menu_frame.tl;
-				c2_pt_offset(&loc, c->win->content.l, c->win->content.t);
-				if (c->type == MUI_CONTROL_POPUP)
-					c2_pt_offset(&loc, 0, -pop->menu.e[c->value].location);
-				else if (c->type == MUI_CONTROL_POPUP_MARK)
-					c2_pt_offset(&loc, 0, c2_rect_height(&c->frame));
-				mui_window_t *new = _mui_menu_create(
-						c->win->ui, NULL, loc,
-						pop->menu.e);
-				// override the default style to make it specific to a popup
-				new->flags.style = MUI_MENU_STYLE_POPUP;
-				mui_window_ref(&pop->menu_window, new,
-						FCC('m','e','n','u'));
-				mui_window_set_action(pop->menu_window.window,
-						mui_popupmenu_action_cb, pop);
-				// pass the mousedown to the new popup
-		//		mui_window_handle_mouse(pop->menu_window, ev);
-			}
-			mui_control_inval(c);
-		}	break;
-		default:
-			break;
-	}
-	return true;
-}
-
-static bool
-mui_cdef_popup(
-		struct mui_control_t * 	c,
-		uint8_t 				what,
-		void * 					param)
-{
-	switch (what) {
-		case MUI_CDEF_INIT: {
-		}	break;
-		case MUI_CDEF_DISPOSE:
-			switch (c->type) {
-				case MUI_CONTROL_POPUP:
-				case MUI_CONTROL_POPUP_MARK:
-				case MUI_CONTROL_MENUTITLE: {
-					mui_menu_control_t *pop = (mui_menu_control_t*)c;
-					if (pop->menu_window.window) {
-						mui_menu_close(pop->menu_window.window);
-						mui_window_deref(&pop->menu_window);
-					}
-					mui_menu_items_clear(&pop->menu);
-					if (!pop->menu.read_only)
-						mui_menu_items_free(&pop->menu);
-					if (pop->item.color_icon)
-						mui_drawable_dispose(pop->item.color_icon);
-				}	break;
-				case MUI_CONTROL_MENUITEM:
-				case MUI_CONTROL_SUBMENUITEM: {
-					mui_menuitem_control_t *mic = (mui_menuitem_control_t*)c;
-					if (mic->color_icon)
-						mui_drawable_dispose(mic->color_icon);
-				}	break;
-			}
-			break;
-		case MUI_CDEF_DRAW: {
-			mui_drawable_t * dr = param;
-			switch (c->type) {
-				case MUI_CONTROL_POPUP:
-					mui_popuptitle_draw(c->win, c, dr);
-					break;
-				case MUI_CONTROL_POPUP_MARK:
-					mui_popupmark_draw(c->win, c, dr);
-					break;
-				case MUI_CONTROL_MENUTITLE:
-					mui_menutitle_draw(c->win, c, dr);
-					break;
-				case MUI_CONTROL_MENUITEM:
-				case MUI_CONTROL_SUBMENUITEM:
-					mui_menuitem_draw(c->win, c, dr);
-					break;
-			}
-		}	break;
-		case MUI_CDEF_EVENT: {
-			mui_event_t *ev = param;
-		//	printf("%s event %d\n", __func__, ev->type);
-			switch (ev->type) {
-				case MUI_EVENT_BUTTONUP:
-				case MUI_EVENT_DRAG:
-				case MUI_EVENT_BUTTONDOWN: {
-					switch (c->type) {
-						case MUI_CONTROL_POPUP_MARK:
-						case MUI_CONTROL_POPUP: {
-							mui_menu_control_t *pop = (mui_menu_control_t*)c;
-							return mui_popupmenu_handle_mouse(pop, ev);
-						}	break;
-						case MUI_CONTROL_MENUTITLE:
-					//		mui_menutitle_draw(c->win, c, dr);
-							break;
-					}
-				}	break;
-				default:
-					break;
-			}
-		}	break;
-	}
-	return false;
-}
-
-mui_control_t *
-mui_popupmenu_new(
-	mui_window_t *	win,
-	c2_rect_t 		frame,
-	const char * 	title,
-	uint32_t 		uid,
-	uint32_t		flags )
-{
-	int kind = MUI_CONTROL_POPUP;
-	if (!title || !strcmp(title, MUI_GLYPH_POPMARK))
-		kind = MUI_CONTROL_POPUP_MARK;
-	mui_control_t *c =  mui_control_new(
-				win, kind, mui_cdef_popup,
-				frame, title, uid, sizeof(mui_menu_control_t));
-	c->style = flags;
-	return c;
-}
-
-mui_menu_items_t *
-mui_popupmenu_get_items(
-		mui_control_t * c)
-{
-	if (!c)
-		return NULL;
-	if (c->type != MUI_CONTROL_POPUP &&
-				c->type != MUI_CONTROL_POPUP_MARK &&
-				c->type != MUI_CONTROL_MENUTITLE ) {
-		D(printf("%s: not a popup or menutitle\n", __func__);)
-		return NULL;
-	}
-	mui_menu_control_t *pop = (mui_menu_control_t*)c;
-	return &pop->menu;
-}
-
-void
-mui_popupmenu_prepare(
-		mui_control_t * c)
-{
-	mui_menu_control_t *pop = (mui_menu_control_t*)c;
-	if (pop->menu_window.window) {
-		mui_window_dispose(pop->menu_window.window);
-		mui_window_deref(&pop->menu_window);
-	}
-	c2_rect_t frame = mui_menu_get_enclosing_rect(c->win->ui, pop->menu.e);
-//	pop->menu_frame = frame;
-	c2_rect_offset(&frame, c->frame.l, c->frame.t);
-	switch (c->type) {
-		case MUI_CONTROL_POPUP:
-			frame.r +=  32; // add the popup symbol width
-			break;
-		case MUI_CONTROL_POPUP_MARK:
-			// little tweak so the popup appears over the bottom border of button
-			c2_rect_offset(&frame, 0, -2);
-			break;
-	}
-	if (c->style & MUI_TEXT_ALIGN_CENTER) {
-		if (c2_rect_width(&frame) < c2_rect_width(&c->frame)) {
-			c2_rect_offset(&frame, (c2_rect_width(&c->frame) / 2) -
-									(c2_rect_width(&frame) / 2), 0);
-		}
-	} else if (c->style & MUI_TEXT_ALIGN_RIGHT) {
-		c2_rect_offset(&frame, c2_rect_width(&c->frame) - c2_rect_width(&frame), 0);
-	}
-	pop->menu_frame = frame;
-	c->value = 0;
-	mui_control_inval(c);
-}

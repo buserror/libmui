@@ -15,6 +15,7 @@
 #include "mui.h"
 #include "mui_shell_plugin.h"
 #include "c2_geometry.h"
+#include "mui/mui_resource_map.h"
 
 typedef struct cg_ui_t {
 	mui_t *ui;
@@ -32,7 +33,7 @@ _test_show_about(
 	}
 	w = mui_alert(g->ui, C2_PT(0,0),
 					"About MUI",
-					"Version " MUI_VERSION "\n"
+					"Version " "(dev)" "\n"
 					"Build " __DATE__ " " __TIME__,
 					MUI_ALERT_INFO);
 	mui_window_set_id(w, FCC('a','b','o','t'));
@@ -49,13 +50,13 @@ _test_textedit_demo(
 		return;
 	}
 	c2_pt_t where = {};
-	c2_rect_t wpos = C2_RECT_WH(where.x, where.y, 510, 270);
+	c2_rect_t wpos = C2_RECT_WH(where.x, where.y, 512, 276);
 	if (where.x == 0 && where.y == 0)
 		c2_rect_offset(&wpos,
 			(mui->screen_size.x / 2) - (c2_rect_width(&wpos) / 2),
 			(mui->screen_size.y * 0.45) - (c2_rect_height(&wpos) / 2));
 	w = mui_window_create(mui, wpos, NULL, MUI_WINDOW_LAYER_NORMAL,
-					"This is VERY Work in Progress", 0);
+					"Multi and single line Text Editor", 0);
 	mui_window_set_id(w, FCC('t','e','s','t'));
 
 	mui_control_t * c = NULL;
@@ -63,7 +64,7 @@ _test_textedit_demo(
 
 	cf = C2_RECT_WH(10, 10, 480, 170);
 	c = mui_textedit_control_new(w, cf,
-			MUI_CONTROL_TEXTBOX_FRAME | MUI_CONTROL_TEXTEDIT_VERTICAL);
+			MUI_CONTROL_TEXTBOX_FRAME | MUI_CONTROL_TEXTEDIT_VERTICAL | MUI_CONTROL_TEXTEDIT_LINEBREAK);
 	mui_textedit_set_text(c,
 		"The quick brown fox Jumps over the Lazy dog.\n"
 		"Lorem Ipsum is simply dummy text of the printing "
@@ -83,12 +84,15 @@ _test_textedit_demo(
 		"instead of loading."
 		#endif
 		);
-	c2_rect_bottom_of(&cf, cf.b, 10);
+	cf = c2_rect_bottom_of(&cf, cf.b, 10);
 	cf.b = cf.t + 35;
 	c = mui_textedit_control_new(w, cf, MUI_CONTROL_TEXTBOX_FRAME);
 	mui_textedit_set_text(c,
 		"Fulling Mill Online Return Center.pdf");
-
+	mui_textedit_set_selection(c, 0, 255);
+	uint glyph_start, glyph_end;
+	mui_textedit_get_selection(c, &glyph_start, &glyph_end);
+	printf("Selection %d:%d\n", glyph_start, glyph_end);
 }
 
 static void
@@ -101,7 +105,7 @@ _test_static_text_and_boxes(
 		return;
 	}
 	c2_pt_t where = {};
-	c2_rect_t wpos = C2_RECT_WH(where.x, where.y, 566, 320);
+	c2_rect_t wpos = C2_RECT_WH(where.x, where.y, 585, 380);
 	if (where.x == 0 && where.y == 0)
 		c2_rect_offset(&wpos,
 			(ui->screen_size.x / 2) - (c2_rect_width(&wpos) / 2),
@@ -110,81 +114,78 @@ _test_static_text_and_boxes(
 					"Static Text and Boxes", 0);
 	mui_window_set_id(w, FCC('s','t','x','t'));
 
-	float base_size = mui_font_find(ui, "main")->size;
+	float base_size = mui_font_find(ui, "main", 0)->size;
 	float margin = base_size * 0.7;
 	mui_control_t * c = NULL;
 	c2_rect_t cf, cb;
-	cf = C2_RECT_WH(margin, margin/2, 250, 3 + base_size * 4);
 
-	c = mui_groupbox_new(w, cf, "Justification: ", 0);
+	/*
+	 * Column 1: Alignment and Justification
+	 */
+	cf = C2_RECT_WH(margin, margin/2, 260, base_size * 4.3);
+	mui_groupbox_new(w, cf, "Alignment: ", 0);
 	cb = cf;
 	cb.t += base_size;
 	cb.b = cb.t + base_size;
-	cb.l += margin / 3;
-	cb.r = cf.r - (margin / 3);
-	uint16_t debug_frames = 0;//MUI_CONTROL_TEXTBOX_FRAME;
-	c = mui_textbox_new(w, cb, "Left Aligned", NULL,
-			MUI_TEXT_ALIGN_LEFT | debug_frames);
+	c2_rect_inset(&cb, margin / 3, 0);
+
+	mui_textbox_new(w, cb, "Left Aligned", NULL, MUI_TEXT_ALIGN_LEFT);
 	cb = c2_rect_bottom_of(&cb, cb.b, 0);
-	c = mui_textbox_new(w, cb, "Centered & Grayed", NULL,
-			MUI_TEXT_ALIGN_CENTER | debug_frames);
+	c = mui_textbox_new(w, cb, "Centered & Grayed", NULL, MUI_TEXT_ALIGN_CENTER);
 	mui_control_set_state(c, MUI_CONTROL_STATE_DISABLED);
 	cb = c2_rect_bottom_of(&cb, cb.b, 0);
-	c = mui_textbox_new(w, cb, "Right Aligned", NULL,
-			MUI_TEXT_ALIGN_RIGHT | debug_frames);
-	c2_rect_t bottom_box = cf;
-	bottom_box = c2_rect_bottom_of(&bottom_box, bottom_box.b, margin*1.5);
+	mui_textbox_new(w, cb, "Right Aligned", NULL, MUI_TEXT_ALIGN_RIGHT);
 
-	c2_rect_t sr = cf;
+	cf = c2_rect_bottom_of(&cf, cf.b, margin);
+	cf.b = cf.t + base_size * 4.3;
+	mui_groupbox_new(w, cf, "Justification: ", 0);
+	cb = cf;
+	cb.t += base_size;
+	cb.b = cb.t + base_size * 3;
+	c2_rect_inset(&cb, margin / 3, 0);
+	mui_textbox_new(w, cb,
+				"This quick brown fox is both Narrow, "
+				"and Fully Justified these days.", NULL,
+				MUI_TEXT_STYLE_NARROW | MUI_TEXT_ALIGN_FULL);
 
-	cf = c2_rect_right_of(&cf, cf.r, margin);
-	// plonk in a separator to demo them
-	sr.r = cf.r;
-	sr.t = sr.b - 2;
-	c2_rect_inset(&sr, 80, 0);
-	sr = c2_rect_bottom_of(&sr, sr.b, margin);
-	mui_separator_new(w, sr);
-
-	c = mui_groupbox_new(w, cf, "Style: ", MUI_TEXT_ALIGN_RIGHT);
+	/*
+	 * Column 2: Style and Spacing
+	 */
+	cf = C2_RECT_WH(margin + 260 + margin, margin/2, 260, base_size * 6.3);
+	mui_groupbox_new(w, cf, "Style: ", 0);
 	cb = cf;
 	cb.t += base_size;
 	cb.b = cb.t + base_size;
-	cb.l += margin / 3;
-	cb.r = cf.r - (margin / 3);
-	c = mui_textbox_new(w, cb, "Synthetic Bold", NULL,
+	c2_rect_inset(&cb, margin / 3, 0);
+
+	mui_textbox_new(w, cb, "Synthetic Bold", NULL,
 				MUI_TEXT_ALIGN_CENTER | MUI_TEXT_STYLE_BOLD);
 	cb = c2_rect_bottom_of(&cb, cb.b, 0);
-	c = mui_textbox_new(w, cb, "With Narrow Spacing", NULL,
+	mui_textbox_new(w, cb, "With Narrow Spacing", NULL,
 				MUI_TEXT_ALIGN_CENTER | MUI_TEXT_STYLE_NARROW);
 	cb = c2_rect_bottom_of(&cb, cb.b, 0);
-	c = mui_textbox_new(w, cb, "El Cheapo Underline", NULL,
+	mui_textbox_new(w, cb, "El Cheapo Underline", NULL,
 				MUI_TEXT_ALIGN_CENTER | MUI_TEXT_STYLE_ULINE);
 	cb = c2_rect_bottom_of(&cb, cb.b, 0);
+	mui_textbox_new(w, cb, "Vintage Outline", NULL,
+				MUI_TEXT_ALIGN_CENTER | MUI_TEXT_STYLE_OUTLINE);
+	cb = c2_rect_bottom_of(&cb, cb.b, 0);
+	mui_textbox_new(w, cb, "Skewytalics", NULL,
+				MUI_TEXT_ALIGN_CENTER | MUI_TEXT_STYLE_ITALIC);
 
-	cf = bottom_box;
-	c = mui_groupbox_new(w, cf, "Spacing: ", 0);
-	cb = cf;
-	cb.t += base_size;
-	cb.b = cb.t + base_size*3;
-	cb.l += margin / 3;
-	cb.r = cb.l + (c2_rect_width(&cf) / 2) - (margin / 3);
-	c = mui_textbox_new(w, cb, "Normal\nLine\nSpacing", NULL,
-				MUI_TEXT_ALIGN_CENTER | 0 | debug_frames);
-	cb = c2_rect_right_of(&cb, cb.r, margin/3);
-	c = mui_textbox_new(w, cb, "Compact\nLine\nSpacing", NULL,
-				MUI_TEXT_ALIGN_CENTER | MUI_TEXT_ALIGN_COMPACT | debug_frames);
-
-	cf = c2_rect_right_of(&cf, cf.r, margin);
-	c = mui_groupbox_new(w, cf, "Justification: ", 0);
+	cf = c2_rect_bottom_of(&cf, cf.b, margin);
+	cf.b = cf.t + base_size * 4.3;
+	mui_groupbox_new(w, cf, "Spacing: ", 0);
 	cb = cf;
 	cb.t += base_size;
 	cb.b = cb.t + base_size * 3;
 	cb.l += margin / 3;
-	cb.r = cf.r - (margin / 3);
-	c = mui_textbox_new(w, cb,
-				"This quick brown fox is both Narrow, "
-				"and Fully Justified these days.", NULL,
-				MUI_TEXT_STYLE_NARROW | MUI_TEXT_ALIGN_FULL | debug_frames);
+	cb.r = cb.l + (c2_rect_width(&cf) / 2) - (margin / 3);
+	mui_textbox_new(w, cb, "Normal\nLine\nSpacing", NULL,
+				MUI_TEXT_ALIGN_CENTER);
+	cb = c2_rect_right_of(&cb, cb.r, margin/3);
+	mui_textbox_new(w, cb, "Compact\nLine\nSpacing", NULL,
+				MUI_TEXT_ALIGN_CENTER | MUI_TEXT_ALIGN_COMPACT);
 }
 
 /*
@@ -201,7 +202,7 @@ _test_demo_all_controls(
 		return;
 	}
 	c2_pt_t where = {};
-	c2_rect_t wpos = C2_RECT_WH(where.x, where.y, 620, 380);
+	c2_rect_t wpos = C2_RECT_WH(where.x, where.y, 630, 390);
 	if (where.x == 0 && where.y == 0)
 		c2_rect_offset(&wpos,
 			(ui->screen_size.x / 2) - (c2_rect_width(&wpos) / 2),
@@ -211,13 +212,13 @@ _test_demo_all_controls(
 					"Control Demo", 0);
 	mui_window_set_id(w, FCC('d','e','m','o'));
 
-	float base_size = mui_font_find(ui, "main")->size;
+	float base_size = mui_font_find(ui, "main", 0)->size;
 	float margin = base_size * 0.7;
 	mui_control_t * c = NULL;
 	c2_rect_t cf;
 	cf = C2_RECT_WH(0, 0, base_size * 5, base_size * 1.4);
-	c2_rect_left_of(&cf, c2_rect_width(&w->content), margin);
-	c2_rect_top_of(&cf, c2_rect_height(&w->content), margin);
+	cf = c2_rect_left_of(&cf, c2_rect_width(&w->content), margin);
+	cf = c2_rect_top_of(&cf, c2_rect_height(&w->content), margin);
 
 	c = mui_button_new(w,
 					cf, MUI_BUTTON_STYLE_DEFAULT,
@@ -306,7 +307,7 @@ _test_demo_all_controls(
 	lr = c2_rect_bottom_of(&lr, lr.b, margin/4);
 	lr.r = lr.l + base_size * 4.2;
 	c = mui_textbox_new(w, lr, "Scrollbar:", NULL, MUI_TEXT_ALIGN_LEFT);
-	c2_rect_right_of(&cf, lr.r, margin/4);
+	cf = c2_rect_right_of(&cf, lr.r, margin/4);
 	cf = c2_rect_bottom_of(&cf, cf.b, margin/2);
 	cf.b = cf.t + base_size;
 	cf.r = cf.l + 200;
@@ -319,7 +320,7 @@ _test_demo_all_controls(
 	cf = c2_rect_right_of(&cf, cf.r, margin);
 	c2_rect_offset(&cf, 0, -cf.t + margin);
 	c = mui_textbox_new(w, cf, "Listbox:", NULL, 0);
-	c2_rect_bottom_of(&cf, cf.b, 0);
+	cf = c2_rect_bottom_of(&cf, cf.b, 0);
 	cf.b = cf.t + 6 * base_size;
 	c = mui_listbox_new(w, cf, 0);
 	mui_listbox_elems_t * elems = mui_listbox_get_elems(c);
@@ -407,7 +408,7 @@ mui_menu_item_t m_windows_menu[] = {
 			.uid = FCC('s','t','d','g'), },
 	{ .title = "Static Text…",
 			.uid = FCC('s','t','x','t'), },
-	{ .title = "Text Edit (WIP!)…",
+	{ .title = "Text Editor…",
 			.uid = FCC('t','x','t','e'), },
 	{ .title = "Demo All Controls…",
 			.uid = FCC('d','e','m','o'), },
@@ -476,6 +477,9 @@ _test_menubar_action(
 		case MUI_MENUBAR_ACTION_PREPARE: {
 //			mui_menu_item_t * items = param;
 		}	break;
+		case MUI_MENUBAR_ACTION_CLOSE:
+			// this is sent when a menu is closed, even if no item was selected
+			break;
 		case MUI_MENUBAR_ACTION_SELECT: {
 			mui_menu_item_t * item = param;
 			printf("%s Selected %4.4s '%s'\n", __func__,
@@ -535,9 +539,10 @@ _init(
 		struct mui_plug_t * plug,
 		mui_drawable_t * pix)
 {
-	mui_init(ui);
+	mui_resource_map_t * map = mui_resource_map_init_from_address((void*)_init);
+	mui_init_with_map(ui, map);
 	ui->screen_size = pix->pix.size;
-	asprintf(&ui->pref_directory, "%s/.local/share/mui", getenv("HOME"));
+	asprintf(&ui->pref_directory, "%s/.local/share/mui/widgets_demo", getenv("HOME"));
 
 	cg_ui_t *g = calloc(1, sizeof(*g));
 	g->ui = ui;
@@ -556,8 +561,8 @@ _init(
 								FCC('w','i','n','d'),
 								m_windows_menu);
 //	_test_textedit_demo(ui);
-//	_test_static_text_and_boxes(ui);
-	_test_demo_all_controls(ui);
+	_test_static_text_and_boxes(ui);
+//	_test_demo_all_controls(ui);
 	return g;
 }
 

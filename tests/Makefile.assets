@@ -1,0 +1,58 @@
+# Makefile.assets
+# Gathers assets from various sources and creates a zip file.
+#
+# Copyright (C) 2024 Michel Pollet <buserror@gmail.com>
+# SPDX-License-Identifier: MIT
+
+ifndef TARGET
+$(error TARGET is not defined before including Makefile.assets)
+endif
+ifndef OBJ
+$(error OBJ is not defined before including Makefile.assets)
+endif
+
+# ASSET_DIRS can be overridden by the calling Makefile.
+# It defaults to the current directory.
+ASSET_DIRS ?= .
+# Add asset dirs to VPATH so make can find the source files
+VPATH := $(VPATH) $(ASSET_DIRS)
+
+# Find all asset files in the specified directories.
+# DTS_FILES     := $(foreach dir,$(ASSET_DIRS),$(wildcard $(dir)/*.dts))
+SRC_DTB_FILES := $(foreach dir,$(ASSET_DIRS),$(wildcard $(dir)/*.dtb))
+
+ASSETS_DIR    := $(OBJ)/$(TARGET)_assets
+# We use notdir to get just the filenames, VPATH will be used to find them
+DTB_FILES     := $(patsubst %.dtb,$(ASSETS_DIR)/%.dtb,$(notdir $(SRC_DTB_FILES)))
+
+ZIP_FILE      := $(OBJ)/$(TARGET).zip
+
+# Rule to compile .dts to .dtb
+# $(ASSETS_DIR)/%.dtb: %.dts | $(ASSETS_DIR)
+# 	@echo "  DTC     $@"
+# 	$(Q)dtc -I dts -O dtb -o $@ $<
+
+# Rule to copy existing .dtb to assets
+$(ASSETS_DIR)/%.dtb: %.dtb | $(ASSETS_DIR)
+	@echo "  CP      $@"
+	$(Q)cp $< $@
+
+$(ASSETS_DIR):
+	$(Q)mkdir -p $@
+
+# Create a zip of all assets. If there are no assets, create an empty zip.
+$(ZIP_FILE): $(DTB_FILES)
+	@echo "  ZIP     $@"
+	$(Q)rm -f $@
+	$(Q)if [ -d "$(ASSETS_DIR)" ] && [ "$$(ls -A $(ASSETS_DIR))" ]; then \
+		cd $(ASSETS_DIR) && zip -q -r ../$(notdir $@) . ; \
+	else \
+		mkdir -p $(ASSETS_DIR)_empty && touch $(ASSETS_DIR)_empty/.placeholder && cd $(ASSETS_DIR)_empty && zip -q -r ../$(notdir $@) . && cd .. && rm -rf $(ASSETS_DIR)_empty ; \
+	fi
+
+# Add asset-related files to the clean target
+clean::
+	rm -rf $(ZIP_FILE) $(ASSETS_DIR)
+
+.PHONY: assets
+assets: $(ZIP_FILE)

@@ -11,9 +11,14 @@ ifneq ($(MII_PLUG),)
 PLUGS  		+= mii_ui
 endif
 PLUGS		+= mui_widgets_demo
+PLUGS		+= mui_dialog_editor
 
 all :
 	for plug in $(PLUGS); do \
 		$(MAKE) -C $$plug; \
 	done
 
+clean :
+	for plug in $(PLUGS); do \
+		$(MAKE) -C $$plug clean; \
+	done

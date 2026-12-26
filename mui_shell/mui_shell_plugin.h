@@ -19,24 +19,42 @@
  */
 struct mui_t;
 struct mui_drawable_t;
+struct mui_event_t;
 
-typedef struct mui_plug_t {
-	const char * 		name;		// 'Human' name of the plugin
-	const uint32_t * 	icon;		// optional
-	// return a 'handle' to some data for this plugin.
-	void * (*init)(
-					struct mui_t * 			ui,
-					struct mui_plug_t * 	plug,
-					struct mui_drawable_t * dr );
-	void (*dispose)(
-					void * plug );
-	int (*draw)(
-					struct mui_t *			ui,
-					void * 					plug,
-					struct mui_drawable_t * dr,
-					uint16_t 				all );
-	int (*event)(
-					struct mui_t *			ui,
-					void * 					plug,
-					struct mui_event_t *	event );
-} mui_plug_t;
+
+typedef struct __attribute__((packed)) mui_plug_t {
+	uint32_t 			version;	// version of the plugin interface
+	uint32_t  			kind;
+	union {
+		struct {
+			uint32_t suggested_width;
+			uint32_t suggested_height;
+		} params;
+
+		uint8_t reserved[256];
+	};
+	union {
+		struct {
+			const char * 		name;		// 'Human' name of the plugin
+			const uint32_t * 	icon;		// optional
+			// return a 'handle' to some data for this plugin.
+			void * (*init)(
+							struct mui_t * 			ui,
+							struct mui_plug_t * 	plug,
+							struct mui_drawable_t * dr );
+			void (*dispose)(
+							void * plug );
+			int (*draw)(
+							struct mui_t *			ui,
+							void * 					plug,
+							struct mui_drawable_t * dr,
+							uint16_t 				all );
+			int (*event)(
+							struct mui_t *			ui,
+							void * 					plug,
+							struct mui_event_t *	event );
+		};
+		void * reserved2[32];
+	};
+} mui_plug_t ;
+

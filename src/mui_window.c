@@ -8,8 +8,10 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "mui_priv.h"
+#include "mui/mui_text.h"
 #include "cg.h"
 
 enum mui_window_part_e {
@@ -19,6 +21,11 @@ enum mui_window_part_e {
 	MUI_WINDOW_PART_CLOSEBOX,
 	MUI_WINDOW_PART_FRAME,
 	MUI_WINDOW_PART_COUNT,
+};
+
+enum {
+	MUI_WINDOW_CONTROL_CLICKED = FCC('E', 'V', 'C', 'C'),
+	MUI_WINDOW_CONTROL_CAPTURE = FCC('E', 'V', 'C', 'P'),
 };
 
 static void
@@ -31,34 +38,108 @@ mui_window_update_rects(
 	memset(parts, 0, sizeof(parts[0]) * MUI_WINDOW_PART_COUNT);
 	parts[MUI_WINDOW_PART_CONTENT] = win->frame;
 	c2_rect_inset(&parts[MUI_WINDOW_PART_CONTENT], 4, 4);
-	parts[MUI_WINDOW_PART_CONTENT].t += title_height - 1;
+	parts[MUI_WINDOW_PART_CONTENT].t += title_height - 2;
+
+	// Title text is laid out in the space left over by the title bar
+	// decorations. Keep the left/right limits here; any new decoration
+	// (e.g. a future zoom box) only needs to reserve its side of the bar.
+	int title_left = win->frame.l + 4;
+	int title_right = win->frame.r - 4;
+	int title_top = win->frame.t + 1;
+	int title_bottom = title_top + title_height;
 
 	stb_ttc_measure m = {};
-	if (win->title) {
-		mui_font_text_measure(main, win->title, &m);
-		int title_width = m.x1 - m.x0;
-		parts[MUI_WINDOW_PART_TITLE] = win->frame;
-		parts[MUI_WINDOW_PART_TITLE].t += 1;
-		parts[MUI_WINDOW_PART_TITLE].b =
-					parts[MUI_WINDOW_PART_TITLE].t + title_height;
-		parts[MUI_WINDOW_PART_TITLE].l +=
-					-m.x0 + (c2_rect_width(&win->frame) / 2) - (title_width / 2);
-		parts[MUI_WINDOW_PART_TITLE].r =
-					parts[MUI_WINDOW_PART_TITLE].l + title_width;
-	}
 	if (win->flags.closebox) {
 		mui_font_text_measure(main, MUI_GLYPH_CLOSEBOX, &m);
 		parts[MUI_WINDOW_PART_CLOSEBOX] = win->frame;
-		parts[MUI_WINDOW_PART_CLOSEBOX].t += 1;
+		parts[MUI_WINDOW_PART_CLOSEBOX].t = title_top;
 		// TODO fix that fudge factor
-		parts[MUI_WINDOW_PART_CLOSEBOX].b =
-					parts[MUI_WINDOW_PART_CLOSEBOX].t + title_height - 4;
+		parts[MUI_WINDOW_PART_CLOSEBOX].b = title_top + title_height - 4;
 		parts[MUI_WINDOW_PART_CLOSEBOX].r =
 					parts[MUI_WINDOW_PART_CLOSEBOX].l + (m.x1 - m.x0);
 		c2_rect_offset(&parts[MUI_WINDOW_PART_CLOSEBOX],
 				title_height / 2.5, 0);
+		// Reserve the closebox (including its 2px highlighted border)
+		// plus a small gap so the title never draws over it.
+		title_left = PMAX(title_left,
+				parts[MUI_WINDOW_PART_CLOSEBOX].r + 2 + 4);
+	}
+
+	if (win->title) {
+		parts[MUI_WINDOW_PART_TITLE] = win->frame;
+		parts[MUI_WINDOW_PART_TITLE].t = title_top;
+		parts[MUI_WINDOW_PART_TITLE].b = title_bottom;
+		parts[MUI_WINDOW_PART_TITLE].l = title_left;
+		parts[MUI_WINDOW_PART_TITLE].r =
+					PMAX(title_left, title_right);
 	}
 	win->content = parts[MUI_WINDOW_PART_CONTENT];
+}
+
+static int
+_mui_window_measure_title(
+		mui_font_t *font,
+		const char *text,
+		mui_text_e flags)
+{
+	if (!text || !*text)
+		return 0;
+	mui_glyph_line_array_t lines = {};
+	// Measure unwrapped by using a very wide (single line) box.
+	mui_font_measure(font, C2_RECT_WH(0, 0, 1 << 20, font->size),
+			text, 0, &lines, flags & MUI_TEXT_STYLE_MASK);
+	int width = 0;
+	if (lines.count && lines.e[0].count)
+		width = (int)(lines.e[0].w + 0.5f);
+	mui_font_measure_clear(&lines);
+	return width;
+}
+
+static char *
+_mui_window_title_middle_ellipsis(
+		mui_font_t *font,
+		const char *title,
+		int max_width,
+		mui_text_e flags)
+{
+	static const char ellipsis[] = "\xe2\x80\xa6"; // UTF-8 U+2026
+	size_t len = strlen(title);
+	size_t *offsets = malloc(sizeof(*offsets) * (len + 1));
+	size_t count = 0;
+	for (size_t i = 0; i < len; ) {
+		offsets[count++] = i;
+		unsigned char c = (unsigned char)title[i];
+		size_t clen = c < 0x80 ? 1 :
+					(c & 0xe0) == 0xc0 ? 2 :
+					(c & 0xf0) == 0xe0 ? 3 :
+					(c & 0xf8) == 0xf0 ? 4 : 1;
+		if (i + clen > len)
+			clen = len - i;
+		i += clen;
+	}
+	offsets[count] = len;
+
+	size_t ellipsis_len = strlen(ellipsis);
+	char *buf = malloc(len + ellipsis_len + 1);
+	// Remove characters from the middle until the result fits, keeping
+	// roughly half the text on each side of the ellipsis.
+	int keep = (int)count - 1;
+	for (; keep >= 0; keep--) {
+		int left = (keep + 1) / 2;
+		int right = (int)count - (keep - left);
+		size_t plen = offsets[left];
+		size_t slen = len - offsets[right];
+		memcpy(buf, title, plen);
+		memcpy(buf + plen, ellipsis, ellipsis_len);
+		memcpy(buf + plen + ellipsis_len, title + offsets[right], slen);
+		buf[plen + ellipsis_len + slen] = '\0';
+		if (_mui_window_measure_title(font, buf, flags) <= max_width)
+			break;
+	}
+	free(offsets);
+	// If even the ellipsis didn't fit, buf still contains it and the
+	// caller will clip it to the title area.
+	return buf;
 }
 
 void
@@ -67,7 +148,7 @@ mui_titled_window_draw(
 		mui_window_t *win,
 		mui_drawable_t *dr)
 {
-	mui_font_t * main = mui_font_find(ui, "main");
+	mui_font_t * main = mui_font_find(ui, "main", 0);
 	if (!main)
 		return;
 	c2_rect_t parts[MUI_WINDOW_PART_COUNT];
@@ -98,11 +179,16 @@ mui_titled_window_draw(
 	if (isFront) {
 		const int lrMargin = 6;
 		const int steps = 6;
+		struct cg_matrix_t m = cg->state->matrix;
 		cg_set_line_width(cg, 2);
 		for (int i = 1; i < (title_height + 4) / steps; i++) {
 			cg_move_to(cg, win->frame.l + lrMargin, win->frame.t + i * steps);
 			cg_line_to(cg, win->frame.r - lrMargin, win->frame.t + i * steps);
 		}
+		cg_translate(cg, 0.5, 0.5);
+		cg_set_source_color(cg, &CG_COLOR(contentFill));
+		cg_stroke_preserve(cg);
+		cg_set_matrix(cg, &m);
 		cg_set_source_color(cg, &CG_COLOR(decoColor));
 		cg_stroke(cg);
 	}
@@ -127,20 +213,54 @@ mui_titled_window_draw(
 					isFront ? titleColor : decoColor);
 		}
 	}
-	if (win->title) {
-		c2_rect_t title = parts[MUI_WINDOW_PART_TITLE];
-		if (isFront) {
-			c2_rect_t titleBack = parts[MUI_WINDOW_PART_TITLE];
-			c2_rect_inset(&titleBack, -6, 0);
-			cg_round_rectangle(cg, titleBack.l, titleBack.t,
-					c2_rect_width(&titleBack), c2_rect_height(&titleBack), 12, 12);
-			cg_set_source_color(cg, &CG_COLOR(frameFill));
-			cg_fill(cg);
+	if (win->title && *win->title) {
+		c2_rect_t title_area = parts[MUI_WINDOW_PART_TITLE];
+		int area_width = c2_rect_width(&title_area);
+		if (area_width > 0 && c2_rect_height(&title_area) > 0) {
+			const char *title_text = win->title;
+			char *fitted = NULL;
+			mui_text_e flags = MUI_TEXT_ALIGN_CENTER;
+			int title_width = _mui_window_measure_title(main, title_text, flags);
+			if (title_width > area_width) {
+				// First try the synthetic narrow style.
+				flags |= MUI_TEXT_STYLE_NARROW;
+				title_width = _mui_window_measure_title(main, title_text, flags);
+				if (title_width > area_width) {
+					// Still too wide: keep the ends, ellipsis in the middle.
+					fitted = _mui_window_title_middle_ellipsis(main,
+							title_text, area_width, flags);
+					title_text = fitted;
+					title_width = _mui_window_measure_title(main,
+							title_text, flags);
+				}
+			}
+			// Always clip to the title area, so even a pathological case
+			// (window narrower than the ellipsis) cannot paint over the
+			// decorations or outside the frame.
+			mui_drawable_clip_push(dr, &title_area);
+			cg = mui_drawable_get_cg(dr);
+			int pill_width = PMIN(title_width, area_width);
+			if (isFront && pill_width > 0) {
+				c2_rect_t titleBack = C2_RECT_WH(
+						title_area.l + (area_width - pill_width) / 2,
+						title_area.t,
+						pill_width,
+						c2_rect_height(&title_area));
+				c2_rect_inset(&titleBack, -8, 0);
+				cg_round_rectangle(cg, titleBack.l, titleBack.t,
+						c2_rect_width(&titleBack), c2_rect_height(&titleBack), 12, 12);
+				cg_set_source_color(cg, &CG_COLOR(frameFill));
+				cg_fill(cg);
+			}
+			mui_font_textbox(main, dr, title_area,
+					title_text, strlen(title_text),
+					isFront ? titleColor : dimTitleColor, flags);
+			mui_drawable_clip_pop(dr);
+			// Force the cg clip state to be refreshed back to the
+			// window frame before drawing the content fill below.
+			cg = mui_drawable_get_cg(dr);
+			free(fitted);
 		}
-		mui_font_text_draw(main, dr,
-				C2_PT(title.l, title.t),
-				win->title, strlen(win->title),
-				isFront ? titleColor : dimTitleColor);
 	}
 	cg_set_source_color(cg, &CG_COLOR(contentFill));
 	cg_rectangle(cg, win->content.l + 0.5f, win->content.t + 0.5f,
@@ -202,13 +322,16 @@ mui_window_create(
 	w->flags.layer = layer_flags;
 	if (layer_flags & MUI_WINDOW_FLAGS_CLOSEBOX)
 		w->flags.closebox = true;
+	if (layer_flags & MUI_WINDOW_FLAGS_HIDDEN)
+		w->flags.hidden = true;
 	mui_refqueue_init(&w->refs);
-	TAILQ_INIT(&w->controls);
+	mui_controls_init(&w->controls);
+	mui_control_group_init(&w->main_group, &w->controls);
 	STAILQ_INIT(&w->actions);
 	pixman_region32_init(&w->inval);
 	TAILQ_INSERT_HEAD(&ui->windows, w, self);
 	mui_window_select(w); // place it in it's own layer
-	mui_font_t * main = mui_font_find(ui, "main");
+	mui_font_t * main = mui_font_find(ui, "main", 0);
 	// this is just to update content rects...
 	c2_rect_t parts[MUI_WINDOW_PART_COUNT];
 	mui_window_update_rects(w, main, parts);
@@ -225,7 +348,7 @@ _mui_window_free(
 		return;
 	pixman_region32_fini(&win->inval);
 	mui_control_t * c;
-	while ((c = TAILQ_FIRST(&win->controls))) {
+	while ((c = mui_controls_first(&win->controls, MUI_CONTROLS_ALL))) {
 		mui_control_dispose(c);
 	}
 	if (win->title)
@@ -282,6 +405,19 @@ mui_window_dispose(
 }
 
 void
+mui_window_resize(
+		mui_window_t *	win,
+		c2_pt_t 		size)
+{
+	if (!win)
+		return;
+	c2_rect_t frame = win->frame;
+	frame.r = frame.l + size.x;
+	frame.b = frame.t + size.y;
+	mui_window_set_frame(win, frame);
+}
+
+void
 mui_window_draw(
 		mui_window_t *win,
 		mui_drawable_t *dr)
@@ -293,16 +429,42 @@ mui_window_draw(
 	mui_drawable_clip_push(dr, &win->frame);
 	if (win->wdef)
 		win->wdef(win, MUI_WDEF_DRAW, dr);
+	// Controls live in the window content: clip them so dragging or moving
+	// them cannot paint over the title bar/frame decorations.
+	mui_drawable_clip_push(dr, &win->content);
 	struct cg_ctx_t * cg 	= mui_drawable_get_cg(dr);
 	cg_save(cg);
-//	cg_translate(cg, content.l, content.t);
-	mui_control_t * c, *safe;
-	TAILQ_FOREACH_SAFE(c, &win->controls, self, safe) {
+//	cg_translate(cg, win->content.l, win->content.t);
+	mui_control_t * c = mui_controls_first(&win->controls, MUI_CONTROLS_VISIBLE),
+			*safe = NULL;
+	for (; c; c = safe) {
+		safe = mui_controls_next(c, MUI_CONTROLS_VISIBLE);
 		mui_control_draw(win, c, dr);
 	}
 	cg_restore(cg);
+	if (win->main_group.flags.debug_frame) {
+		c = mui_controls_first(&win->controls, MUI_CONTROLS_VISIBLE);
+		cg_save(cg);
+		mui_color_t color = MUI_COLOR(0x0000ffaa);
+		cg_set_source_color(cg, &CG_COLOR(color));
+		cg_set_line_width(cg, 1);
+		safe = NULL;
+		for (; c; c = safe) {
+			c2_rect_t f = c->frame;
+			c2_rect_offset(&f, win->content.l, win->content.t);
+			safe = mui_controls_next(c, MUI_CONTROLS_VISIBLE);
+			cg_rectangle(cg, f.l, f.t,
+							c2_rect_width(&f),
+							c2_rect_height(&f));
+			cg_stroke(cg);
+		}
+		cg_restore(cg);
+	}
+	if (win->wdef)
+		win->wdef(win, MUI_WDEF_DRAW_POST, dr);
 
-	mui_drawable_clip_pop(dr);
+	mui_drawable_clip_pop(dr); // win->content
+	mui_drawable_clip_pop(dr); // win->frame
 }
 
 /*
@@ -328,16 +490,17 @@ mui_window_handle_keyboard(
 	 */
 	mui_control_t * first = win->control_focus.control ?
 								win->control_focus.control :
-								TAILQ_FIRST(&win->controls);
+								mui_controls_first(&win->controls,
+											MUI_CONTROLS_VISIBLE);
 	mui_control_t * c = first;
 	while (c) {
 		if (mui_control_event(c, event)) {
 		//	printf("%s control %s handled it\n", __func__, c->title);
 			return true;
 		}
-		c = TAILQ_NEXT(c, self);
+		c = mui_controls_next(c, MUI_CONTROLS_VISIBLE);
 		if (!c)
-			c = TAILQ_FIRST(&win->controls);
+			c = mui_controls_first(&win->controls, MUI_CONTROLS_VISIBLE);
 		if (c == first)
 			break;
 	}
@@ -373,17 +536,17 @@ mui_window_handle_mouse(
 				mui_window_select(win);
 			if (mui_window_front(win->ui) != win)
 				c = NULL;
-			if (!c) {
+			if (!c && !c2_rect_contains_pt(&win->content, &event->mouse.where)) {
 				/* find where we clicked in the window */
 				mui_window_ref(&win->ui->event_capture, win,
-							FCC('E', 'V', 'C', 'P'));
+					MUI_WINDOW_CONTROL_CAPTURE);
 				win->click_loc = event->mouse.where;
 				c2_pt_offset(&win->click_loc, -win->frame.l, -win->frame.t);
 				win->flags.hit_part = MUI_WINDOW_PART_FRAME;
 				if (event->mouse.where.y < win->content.t) {
 					win->flags.hit_part = MUI_WINDOW_PART_TITLE;
 					// get the parts list now, apparently we need it
-					mui_font_t * main = mui_font_find(win->ui, "main");
+					mui_font_t * main = mui_font_find(win->ui, "main", 0);
 					c2_rect_t parts[MUI_WINDOW_PART_COUNT];
 					mui_window_update_rects(win, main, parts);
 					if (c2_rect_contains_pt(&parts[MUI_WINDOW_PART_CLOSEBOX],
@@ -401,7 +564,7 @@ mui_window_handle_mouse(
 				if (c->cdef && c->cdef(c, MUI_CDEF_EVENT, event)) {
 	//			c->state = MUI_CONTROL_STATE_CLICKED;
 					mui_control_ref(&win->control_clicked, c,
-							FCC('E', 'V', 'C', 'C'));
+							MUI_WINDOW_CONTROL_CLICKED);
 				}
 			}
 			return true;
@@ -422,14 +585,12 @@ mui_window_handle_mouse(
 					if (c2_rect_intersect_rect(&title_bar, &screen)) {
 						c2_rect_t o;
 						c2_rect_clip_rect(&title_bar, &screen, &o);
-						if (c2_rect_width(&o) > 10 && c2_rect_height(&o) > 10) {
-							mui_window_inval(win, NULL);	// old frame
-							win->frame = frame;
-							mui_window_inval(win, NULL);	// new frame
-						}
+						if (c2_rect_width(&o) > 10 && c2_rect_height(&o) > 10)
+							mui_window_set_frame(win, frame);
 					}
+					return true;
 				} else if (win->flags.hit_part == MUI_WINDOW_PART_CLOSEBOX) {
-					mui_font_t * main = mui_font_find(win->ui, "main");
+					mui_font_t * main = mui_font_find(win->ui, "main", 0);
 					c2_rect_t parts[MUI_WINDOW_PART_COUNT];
 					mui_window_update_rects(win, main, parts);
 					uint8_t inside = c2_rect_contains_pt(
@@ -440,9 +601,9 @@ mui_window_handle_mouse(
 						win->flags.in_part = inside;
 						mui_window_inval(win, NULL);
 					}
+					return true;
 				}
 			//	mui_window_inval(win, NULL);
-				return true;
 			}
 			if (win->control_clicked.control) {
 				mui_control_t * c = win->control_clicked.control;
@@ -543,8 +704,8 @@ bool
 mui_window_isfront(
 		mui_window_t *win)
 {
-	if (!win)
-		return NULL;
+	if (!win || win->flags.hidden)
+		return false;
 	mui_window_t * next = TAILQ_NEXT(win, self);
 	while (next && next->flags.hidden)
 		next = TAILQ_NEXT(next, self);
@@ -560,7 +721,7 @@ mui_window_select(
 		mui_window_t *win)
 {
 	bool res = false;
-	if (!win)
+	if (!win || win->flags.hidden)
 		return false;
 	mui_window_t *last = NULL;
 	if (mui_window_isfront(win))
@@ -693,6 +854,59 @@ mui_window_get_by_id(
 }
 
 void
+mui_window_show(
+		mui_window_t *	win)
+{
+	if (!win || !win->flags.hidden)
+		return;
+	if (win->wdef) {
+		bool visible = true;
+		win->wdef(win, MUI_WDEF_SET_VISIBLE, &visible);
+	}
+	win->flags.hidden = false;
+	mui_window_select(win);
+	mui_window_inval(win, NULL);
+}
+
+void
+mui_window_hide(
+		mui_window_t *	win)
+{
+	if (!win || win->flags.hidden)
+		return;
+	if (win->wdef) {
+		bool visible = false;
+		win->wdef(win, MUI_WDEF_SET_VISIBLE, &visible);
+	}
+	bool was_front = mui_window_isfront(win);
+	// invalidate before hiding
+	mui_window_inval(win, NULL); // inval old area
+	win->flags.hidden = true;
+
+	if (was_front) {
+		mui_window_t * front = mui_window_front(win->ui);
+		if (front) {
+			mui_window_inval(front, NULL);
+			if (front->wdef)
+				front->wdef(front, MUI_WDEF_SELECT, NULL);
+		}
+	}
+}
+
+void
+mui_window_set_visible(
+		mui_window_t *	win,
+		bool			visible)
+{
+	if (!win)
+		return;
+	if (visible)
+		mui_window_show(win);
+	else
+		mui_window_hide(win);
+}
+
+void
 mui_window_set_id(
 		mui_window_t *win,
 		uint32_t uid)
@@ -700,4 +914,51 @@ mui_window_set_id(
 	if (!win)
 		return;
 	win->uid = uid;
+}
+
+void
+mui_window_set_title(
+		mui_window_t *	win,
+		const char *	title)
+{
+	if (!win)
+		return;
+	if (win->title)
+		free(win->title);
+	win->title = title ? strdup(title) : NULL;
+	mui_window_inval(win, NULL);
+}
+
+void
+mui_window_set_frame(
+		mui_window_t *	win,
+		c2_rect_t 		frame)
+{
+	if (!win)
+		return;
+
+	// Ensure title bar is somewhat on screen for dragging (except for the menubar)
+	if (win != mui_menubar_get(win->ui)) {
+		int title_height = 35; // approx menubar height
+		if (frame.t < title_height)
+			c2_rect_offset(&frame, 0, title_height - frame.t);
+		if (frame.t > win->ui->screen_size.y - title_height)
+			c2_rect_offset(&frame, 0, win->ui->screen_size.y - title_height - frame.t);
+		if (frame.l > win->ui->screen_size.x - 50)
+			c2_rect_offset(&frame, win->ui->screen_size.x - 50 - frame.l, 0);
+		if (frame.r < 50)
+			c2_rect_offset(&frame, 50 - frame.r, 0);
+	}
+
+	c2_rect_t old_frame = win->frame;
+	if (win->wdef)
+		win->wdef(win, MUI_WDEF_RESIZE, &frame);
+	if (c2_rect_equal(&frame, &old_frame))
+		return;
+	mui_window_inval(win, NULL);
+	win->frame = frame;
+	mui_font_t * main = mui_font_find(win->ui, "main", 0);
+	c2_rect_t parts[MUI_WINDOW_PART_COUNT];
+	mui_window_update_rects(win, main, parts);
+	mui_window_inval(win, NULL);
 }

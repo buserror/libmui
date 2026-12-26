@@ -70,10 +70,11 @@ mui_control_new(
 	c->frame = frame;
 	c->title = title ? strdup(title) : NULL;
 	c->win = win;
+	c->group = mui_controls_current_group(&win->controls);
 	c->uid = uid;
 	mui_refqueue_init(&c->refs);
 	STAILQ_INIT(&c->actions);
-	TAILQ_INSERT_TAIL(&win->controls, c, self);
+	TAILQ_INSERT_TAIL(&c->group->controls, c, self);
 	if (c->cdef)
 		c->cdef(c, MUI_CDEF_INIT, NULL);
 	// should we auto-focus the control? not sure..
@@ -100,11 +101,12 @@ mui_control_dispose(
 {
 	if (!c)
 		return;
-	if (c->win) {
-		TAILQ_REMOVE(&c->win->controls, c, self);
+	if (c->win && c->group) {
+		TAILQ_REMOVE(&c->group->controls, c, self);
 		if (c->cdef)
 			c->cdef(c, MUI_CDEF_DISPOSE, NULL);
 		c->win = NULL;
+		c->group = NULL;
 		mui_control_dispose_actions(c);
 	}
 	if (mui_refqueue_dispose(&c->refs) != 0) {
@@ -113,6 +115,27 @@ mui_control_dispose(
 		return;
 	}
 	_mui_control_free(c);
+}
+
+void
+mui_control_set_font(
+		mui_control_t * c,
+		mui_font_t * font )
+{
+	if (!c)
+		return;
+	c->font = font;
+}
+
+struct mui_font_t *
+mui_control_get_font(
+		mui_control_t * c )
+{
+	if (!c)
+		return NULL;
+	if (c->font)
+		return c->font;
+	return mui_font_find(c->win->ui, "main", 0);
 }
 
 uint32_t
@@ -139,12 +162,13 @@ mui_control_locate(
 {
 	if (!win)
 		return NULL;
-	mui_control_t * c;
-	TAILQ_FOREACH(c, &win->controls, self) {
+	mui_control_t * c = mui_controls_first(&win->controls, MUI_CONTROLS_VISIBLE);
+	while (c) {
 		c2_rect_t f = c->frame;
 		c2_rect_offset(&f, win->content.l, win->content.t);
 		if (c2_rect_contains_pt(&f, &pt))
 			return c;
+		c = mui_controls_next(c, MUI_CONTROLS_VISIBLE);
 	}
 	return NULL;
 }
@@ -302,6 +326,48 @@ mui_control_set_title(
 	mui_control_inval(c);
 }
 
+void
+mui_control_show(
+		mui_control_t * c)
+{
+	if (!c || !c->flags.hidden)
+		return;
+	if (c->cdef) {
+		bool visible = true;
+		c->cdef(c, MUI_CDEF_SET_VISIBLE, &visible);
+	}
+	c->flags.hidden = false;
+	mui_control_inval(c);
+}
+
+void
+mui_control_hide(
+		mui_control_t * c)
+{
+	if (!c || c->flags.hidden)
+		return;
+	if (c->cdef) {
+		bool visible = false;
+		c->cdef(c, MUI_CDEF_SET_VISIBLE, &visible);
+	}
+	// invalidate before hiding
+	mui_control_inval(c);
+	c->flags.hidden = true;
+}
+
+void
+mui_control_set_visible(
+		mui_control_t * c,
+		bool			visible)
+{
+	if (!c)
+		return;
+	if (visible)
+		mui_control_show(c);
+	else
+		mui_control_hide(c);
+}
+
 
 void
 mui_control_lock(
@@ -330,13 +396,13 @@ mui_control_unlock(
 		if (c->lock.ref.count > 10) {
 			c->lock.ref.count -= 10;
 		} else {	// control was disposed of
-			int delete = c->lock.ref.count < 10;
+			int to_del = c->lock.ref.count < 10;
 			// we are the last one, remove the lock
 			if (c->lock.ref.trace)
-				printf("%s: control %s unlocked delete %d\n",
-					__func__, c->title, delete);
+				printf("%s: control %s unlocked to_del %d\n",
+					__func__, c->title, to_del);
 			mui_control_deref(&c->lock);
-			if (delete) {
+			if (to_del) {
 				mui_control_dispose(c);
 				c = NULL;
 			}
@@ -403,13 +469,35 @@ mui_control_get_by_id(
 {
 	if (!win)
 		return NULL;
-	mui_control_t *c;
-	TAILQ_FOREACH(c, &win->controls, self) {
+	mui_control_t *c = mui_controls_first(&win->controls, MUI_CONTROLS_ALL);
+	while (c) {
 		if (c->uid == uid)
 			return c;
+		c = mui_controls_next(c, MUI_CONTROLS_ALL);
 	}
 	return NULL;
 }
+
+// Find a control within a window by its index in the control list
+// Note: This iterates through the list, performance may vary.
+mui_control_t *
+mui_control_get_by_index(
+		mui_window_t * 	win,
+		int 			index )
+{
+	if (!win || index < 0)
+		return NULL;
+	mui_control_t *c = mui_controls_first(&win->controls, MUI_CONTROLS_ALL);
+	int current_index = 0;
+	while (c) {
+		if (current_index == index)
+			return c;
+		c = mui_controls_next(c, MUI_CONTROLS_ALL);
+		current_index++;
+	}
+	return NULL; // Index out of bounds
+}
+
 
 bool
 mui_control_set_focus(
@@ -451,16 +539,18 @@ mui_control_switch_focus(
 	if (!win)
 		return NULL;
 	mui_control_t *c = win->control_focus.control;
+	mui_controls_flags_e flags = MUI_CONTROLS_VISIBLE;
 	if (!c)
-		c = TAILQ_FIRST(&win->controls);
+		c = mui_controls_first(&win->controls, flags);
 	if (!c)
 		return c;
 	mui_control_t * start = c;
 	do {
-		c = dir > 0 ? TAILQ_NEXT(c, self) : TAILQ_PREV(c, controls, self);
+		c = dir > 0 ?
+				mui_controls_next(c, flags) : mui_controls_prev(c, flags);
 		if (!c)
-			c = dir > 0 ? TAILQ_FIRST(&win->controls) :
-							TAILQ_LAST(&win->controls, controls);
+			c = dir > 0 ? mui_controls_first(&win->controls, flags) :
+							mui_controls_last(&win->controls, flags);
 		if (c->cdef && c->cdef(c, MUI_CDEF_CAN_FOCUS, NULL))
 			break;
 	} while (c != start);

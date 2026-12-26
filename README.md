@@ -5,7 +5,7 @@ This is a contender for the World Record for Feature Creep Side Project. It is p
 It is a library that duplicate a lot of a Macintosh Classic "Toolbox" APIs. It is not a complete implementation, but it is enough to make a few simple applications, also, all the bits I needed for the MII emulator.
 
 <center>
-   <img src="doc/widgets.gif" alt="10 seconds demo">
+   <img src="doc/img/widgets.gif" alt="10 seconds demo">
    <i>10 seconds demo</i>
 </center>
 
@@ -24,7 +24,7 @@ Also, I realized I had quite a few bits that I could use to make my own library 
 Also, I like making my own toys. There, happy now?
 
 <center>
-   <img src="doc/control_demo.png" alt="Basic Controls">
+   <img src="doc/img/control_demo.png" alt="Basic Controls">
    <i>Control Demo</i>
 </center>
 
@@ -42,7 +42,7 @@ luckily, you only have to draw/convert the 'dirty' regions, so it's not too bad.
 It could be possible to 'vectorize' the rendering to vertice buffers and stuff, but really, it's not needed, it's fast enough as it is and it would fall back the 'lets redraw everything' behaviour of the IMmediate UI libraries.
 
 <center>
-   <img src="doc/static_text.png" alt="Basic text boxes">
+   <img src="doc/img/static_text.png" alt="Basic text boxes">
    <i>Some basic text boxes</i>
 </center>
 
@@ -83,35 +83,38 @@ Menubar, menus, checkmarks, keyboard shortcuts, all that stuff. Made to looks li
    + There is half baked support for sticky menus, but it's disabled for now as it's not quite right yet.
 
 ## Control Manager
-Buttons, checkboxes, radio buttons, scrollbars (vertical), wrapping textboxes, all that stuff.
-   - It's missing bits like Edit Field (Work in Progress), and a Slider.
-   - There IS a prototype version of a text edit control, but it's not quite right yet -- works fine for a one liner etc, but not for a multi line text box. Not far off tho.
+Buttons, checkboxes, radio buttons, scrollbars (vertical & horizontal), wrapping textboxes, all that stuff.
+   - Single and multi line text editor works.
+   - Group boxes, with titles.
 ## List Manager
 More or less hard coded to display filenames so far, but plain lists are actually easier than this so. Handle arrow keys/page up/down, scroll wheel, etc.
    - It's missing a way to 'compress' the font and/or use ellipsis abreviations (TODO) when the item text is too long.
-   + You CAN use 'typeahead' to find the item you want, like the original.
+   - You CAN use 'typeahead' to find the item you want, like the original.
 ## Alerts
 It has the typical 'Cancel'+'OK' alert.
    - Could do with more types of alerts (TODO).
 <center>
-   <img src="doc/alert.png" alt="Basic Alert">
+   <img src="doc/img/alert.png" alt="Basic Alert">
    <i>Basic Alert Dialog</i>
 </center>
 
 ## Standard File
+### Get File
 It has the classic 'Open' a file dialog. Haven't needed the other one. yet. This one one of the primary goal of the UI library to start with, so I spent quite a bit of time getting it 'right', quite happy about how it turned out.
-   - Could do with a 'Save' dialog (TODO).
    + It has an extra popup with the last few used directories.
    - You can use arrow keys, page/up down, and you can even typehead to the file you want, like in the old MacOS!
 
 <center>
-   <img src="doc/standard_get_file.png" alt="Standard Get File">
+   <img src="doc/img/standard_get_file.png" alt="Standard Get File">
    <i>Standard Get File</i>
 </center>
 
+### Put File
+It works now. Could do with some beefing up, like an API for filtering the filenames...
+
+
 ## Resource Manager
-Nope! Not there; I'd need some sort of ResEdit and stuff -- and now that is *ONE* Feature Creep Too Far thank you very much.
-I have a vague idea of making some sort of MessagePack format for resources, but that's for another day.
+There is now. You can add a .zip to your executable, and load resources from there. Currently used by the new Dialog Editor, but it could be used for anything. It is based on the 'minizip' library, which is a small library to read zip files, and it is pretty easy to use.
 
 # So, what *are* the dependencies?
 Well, *external* dependencies are just *libpixman* -- that's it. It's a library that does pixel pushing, it's used everywhere, it's massively optimized, and it has 'regions' which are super useful for clipping -- they aren't *as good* as the regions in QuickDraw, but they are good enough.

@@ -73,6 +73,18 @@ typedef union c2_rect_t {
 
 #define C2_RECT_ZERO C2_RECT(0,0,0,0)
 
+static inline void
+c2_rect_normalize(
+		c2_rect_p r)
+{
+	if (r->l > r->r) {
+		c2_coord_t tmp = r->l; r->l = r->r; r->r = tmp;
+	}
+	if (r->t > r->b) {
+		c2_coord_t tmp = r->t; r->t = r->b; r->b = tmp;
+	}
+}
+
 int
 c2_rect_contains_rect(
 		const c2_rect_p r1,

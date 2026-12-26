@@ -9,7 +9,7 @@ LIBMUI 			?= ../
 # for bsd_queue.h and incbin.h
 #MII 			?= $(LIBMUI)..
 #CPPFLAGS		+= -I$(MII)/libmish/src -I$(MII)/contrib
-CPPFLAGS		+= -I$(LIBMUI)contrib
+CPPFLAGS		+= -I$(LIBMUI)contrib -I$(LIBMUI)contrib/fdt
 
 BUILD_DIR		?= $(LIBMUI)
 
@@ -17,6 +17,7 @@ O 				:= $(BUILD_DIR)build-$(shell $(CC) -dumpmachine)
 BIN 			:= $(O)/bin
 OBJ 			:= $(O)/obj/libmui
 LIB 			:= $(O)/lib
+APP 			:= $(O)/app
 
 CPPFLAGS		+= -I$(LIBMUI)src
 CPPFLAGS		+= -I$(LIBMUI)mui_shell
@@ -27,7 +28,7 @@ MUI_VERSION		:= ${shell \
 						echo $$(git describe --tags --abbrev=0 2>/dev/null || \
 							echo "(dev)") \
 						$$(git log -1 --date=short --pretty="%h %cd")}
-CPPFLAGS		+= -DMUI_VERSION="\"$(MUI_VERSION)\""
+#CPPFLAGS		+= -DMUI_VERSION="\"$(MUI_VERSION)\""
 
 OPTIMIZE		?= -O0 -g
 CFLAGS			+= --std=gnu99 -Wall -Wextra
@@ -69,5 +70,5 @@ ifeq ($(V),)
 endif
 	$(Q)$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-$(O) $(OBJ) $(BIN) $(LIB):
+$(O) $(OBJ) $(BIN) $(LIB) $(APP):
 	@mkdir -p $@

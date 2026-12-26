@@ -1,0 +1,50 @@
+/*
+ * Device Tree Source (DTS) file
+ * Dialog: Unsaved Changes Confirmation
+ */
+
+/dts-v1/;
+
+/ {
+	/* Define the parent 'dialog' node first */
+	dialog {
+		/* Now define the child 'save_confirm' node inside it */
+		save_confirm {
+			compatible = "mui,dialog";
+			label = "Unsaved Changes";
+			bounds = <0 0 400 140>;
+			modal = <1>;
+
+			controls {
+				label-1 {
+					compatible = "mui,label";
+					label = "Would you like to save 'Untitled' before closing?";
+					bounds = <20 30 360 20>;
+				};
+
+				/* Left Aligned */
+				button-10 {
+					compatible = "mui,button";
+					label = "Cancel";
+					id = "canc";
+					bounds = <20 90 80 30>;
+				};
+
+				/* Right Aligned */
+				button-11 {
+					compatible = "mui,button";
+					label = "No";
+					id = "no  ";
+					bounds = <210 90 80 30>;
+				};
+
+				button-12 {
+					compatible = "mui,button";
+					label = "Save...";
+					id = "save";
+					bounds = <300 90 80 30>;
+				};
+			};
+		};
+	};
+};

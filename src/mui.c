@@ -10,11 +10,14 @@
 #include <stdlib.h>
 #include <ctype.h>
 
+#include "mui.h" // Include the public API header
 #include "mui_priv.h"
+#include "mui/mui_resource_map.h"
 
 void
-mui_init(
-		mui_t *ui)
+mui_init_with_map(
+		mui_t *ui,
+		struct mui_resource_map_t *map)
 {
 	// do NOT clear we rely on screen_size being set, this is temporary we'll
 	// eventually use an 'option' struct to pass that sort of data (and the
@@ -25,12 +28,45 @@ mui_init(
 	ui->color.highlight = MUI_COLOR(0xb6fbb0ff);
 	ui->timer.map = 0;
 	ui->carret_timer = 0xff;
+	ui->res_file = NULL;
+
+	ui->res_map = map ? map : mui_resource_map_init_from_address((void*)mui_init);
+	if (ui->res_map) {
+		mui_resource_map_load_all(ui, ui->res_map);
+	}
+
 	TAILQ_INIT(&ui->windows);
 	TAILQ_INIT(&ui->fonts);
+	TAILQ_INIT(&ui->ttfs);
+	TAILQ_INIT(&ui->font_aliases);
+	TAILQ_INIT(&ui->clipboard);
 	mui_font_init(ui);
 	pixman_region32_init(&ui->redraw);
 	c2_rect_t whole = C2_RECT(0, 0, ui->screen_size.x, ui->screen_size.y);
 	pixman_region32_reset(&ui->inval, (pixman_box32_t*)&whole);
+}
+
+void
+mui_init(
+		mui_t *ui)
+{
+	mui_init_with_map(ui, NULL);
+}
+
+struct mui_resource_map_t *
+mui_get_resource_map(
+		mui_t *ui)
+{
+	return ui ? ui->res_map : NULL;
+}
+
+void
+mui_set_resource_map(
+		mui_t *ui,
+		struct mui_resource_map_t *map)
+{
+	if (!ui) return;
+	ui->res_map = map;
 }
 
 void
@@ -39,7 +75,13 @@ mui_dispose(
 {
 	pixman_region32_fini(&ui->inval);
 	pixman_region32_fini(&ui->redraw);
-	mui_utf8_free(&ui->clipboard);
+	mui_clipboard_clear(ui);
+	if (ui->res_file)
+		mui_resource_file_free(ui->res_file);
+	ui->res_file = NULL;
+	if (ui->res_map)
+		mui_resource_map_free(ui->res_map);
+	ui->res_map = NULL;
 	mui_font_dispose(ui);
 	mui_window_t *w;
 	while ((w = TAILQ_FIRST(&ui->windows))) {
@@ -56,12 +98,10 @@ mui_draw(
 	if (!(all || pixman_region32_not_empty(&ui->inval)))
 		return;
 	if (all) {
-	//	printf("%s: all\n", __func__);
 		c2_rect_t whole = C2_RECT(0, 0, dr->pix.size.x, dr->pix.size.y);
 		pixman_region32_reset(&ui->inval, (pixman_box32_t*)&whole);
 	}
 	mui_drawable_set_clip(dr, NULL);
-
 	/*
 	 * Windows are drawn top to bottom, their area/rectangle is added to the
 	 * done region, the done region (any windows that are overlaping others)
@@ -116,6 +156,27 @@ mui_draw(
 	}
 }
 
+void
+mui_resize(
+		mui_t *			ui,
+		mui_drawable_t *dr,
+		c2_pt_t 		size)
+{
+	if (size.x == ui->screen_size.x && size.y == ui->screen_size.y)
+		return;
+	ui->screen_size = size;
+	mui_drawable_set_clip(dr, NULL);
+//	printf("%s: resizing to %dx%d\n", __func__, size.x, size.y);
+	mui_drawable_resize(dr, size);
+	c2_rect_t whole = C2_RECT_WH(0, 0, size.x, size.y);
+	pixman_region32_reset(&ui->inval, (pixman_box32_t*)&whole);
+	// get and resize the menu bar to the proper width
+	mui_window_t * mbar = mui_menubar_get(ui);
+	if (mbar) {
+		mui_window_resize(mbar, C2_PT(size.x, c2_rect_height(&mbar->frame)));
+	}
+}
+
 bool
 mui_handle_event(
 		mui_t *ui,
@@ -124,6 +185,10 @@ mui_handle_event(
 	bool res = false;
 	if (!ev->when)
 		ev->when = mui_get_time();
+
+	if (mui_debug_handle_event(ui, ev))
+		return true;
+
 	switch (ev->type) {
 		case MUI_EVENT_KEYUP:
 		case MUI_EVENT_KEYDOWN: {
@@ -146,7 +211,11 @@ mui_handle_event(
 		case MUI_EVENT_BUTTONUP:
 		case MUI_EVENT_BUTTONDOWN:
 		case MUI_EVENT_WHEEL:
-		case MUI_EVENT_DRAG: {
+		case MUI_EVENT_DRAG:
+		// Add explicit cases for move/enter/leave
+		case MUI_EVENT_MOUSEMOVE:
+		case MUI_EVENT_MOUSEENTER:
+		case MUI_EVENT_MOUSELEAVE: {
 			if (ev->type == MUI_EVENT_BUTTONDOWN && ev->mouse.button > 1) {
 				printf("%s: button %d not handled\n", __func__,
 								ev->mouse.button);
@@ -164,13 +233,23 @@ mui_handle_event(
 			/* Handle double click detection */
 			if (ev->mouse.button < MUI_EVENT_BUTTON_MAX &&
 					ev->type == MUI_EVENT_BUTTONDOWN) {
-				int click_delta = ev->when - ui->last_click_stamp[ev->mouse.button];
-				if (ui->last_click_stamp[ev->mouse.button] &&
+				int click_delta = ev->when - ui->last_click[ev->mouse.button].stamp;
+				if (ui->last_click[ev->mouse.button].stamp &&
 						click_delta < (500 * MUI_TIME_MS)) {
-					ui->last_click_stamp[ev->mouse.button] = 0;
-					ev->mouse.count = 2;
+					int dx = abs(ev->mouse.where.x - ui->last_click[ev->mouse.button].where.x);
+					int dy = abs(ev->mouse.where.y - ui->last_click[ev->mouse.button].where.y);
+					if (dx <= 10 && dy <= 10) {
+						ui->last_click[ev->mouse.button].stamp = 0;
+						ev->mouse.count = 2;
+					} else {
+						// too far, treat as a new single click
+						ui->last_click[ev->mouse.button].stamp = ev->when;
+						ui->last_click[ev->mouse.button].where = ev->mouse.where;
+					}
 				} else {
-					ui->last_click_stamp[ev->mouse.button] = ev->when;
+					// too slow or first click, treat as a new single click
+					ui->last_click[ev->mouse.button].stamp = ev->when;
+					ui->last_click[ev->mouse.button].where = ev->mouse.where;
 				}
 			}
 			if (ui->event_capture.window) {
@@ -217,13 +296,13 @@ _mui_simplify_mods(
 {
 	uint16_t res = 0;
 	if (mods & MUI_MODIFIER_SHIFT)
-		res |= MUI_MODIFIER_RSHIFT;
+		res = (res & ~MUI_MODIFIER_SHIFT) | MUI_MODIFIER_RSHIFT;
 	if (mods & MUI_MODIFIER_CTRL)
-		res |= MUI_MODIFIER_RCTRL;
+		res = (res & ~MUI_MODIFIER_CTRL) | MUI_MODIFIER_RCTRL;
 	if (mods & MUI_MODIFIER_ALT)
-		res |= MUI_MODIFIER_RALT;
+		res = (res & ~MUI_MODIFIER_ALT) | MUI_MODIFIER_RALT;
 	if (mods & MUI_MODIFIER_SUPER)
-		res |= MUI_MODIFIER_RSUPER;
+		res = (res & ~MUI_MODIFIER_SUPER) | MUI_MODIFIER_RSUPER;
 	return res;
 }
 
@@ -321,11 +400,64 @@ mui_has_active_windows(
 {
 	mui_window_t *win;
 	TAILQ_FOREACH(win, &ui->windows, self) {
-		if (mui_menubar_window(win) || win->flags.hidden)
+		if (mui_menubar_get(ui) == win || win->flags.hidden)
 			continue;
 		return true;
 	}
 	return false;
+}
+
+void
+mui_clipboard_clear(
+		mui_t * 		ui)
+{
+	mui_clipboard_flavor_t *f, *next;
+	TAILQ_FOREACH_SAFE(f, &ui->clipboard, next, next) {
+		free(f->data);
+		free(f);
+	}
+	TAILQ_INIT(&ui->clipboard);
+}
+
+void
+mui_clipboard_set_flavor(
+		mui_t * 		ui,
+		uint32_t		type,
+		const void * 	data,
+		size_t		 	size)
+{
+	mui_clipboard_flavor_t *f;
+	TAILQ_FOREACH(f, &ui->clipboard, next) {
+		if (f->type == type) {
+			free(f->data);
+			f->data = malloc(size);
+			memcpy(f->data, data, size);
+			f->size = size;
+			return;
+		}
+	}
+	f = calloc(1, sizeof(*f));
+	f->type = type;
+	f->size = size;
+	f->data = malloc(size);
+	memcpy(f->data, data, size);
+	TAILQ_INSERT_TAIL(&ui->clipboard, f, next);
+}
+
+const void *
+mui_clipboard_get_flavor(
+		mui_t * 		ui,
+		uint32_t		type,
+		size_t		 *	size)
+{
+	mui_clipboard_flavor_t *f;
+	TAILQ_FOREACH(f, &ui->clipboard, next) {
+		if (f->type == type) {
+			if (size) *size = f->size;
+			return f->data;
+		}
+	}
+	return NULL;
 }
 
 void
@@ -335,9 +467,14 @@ mui_clipboard_set(
 		uint		 	len)
 {
 	len = len ? len : strlen((char*)utf8);
-	mui_utf8_clear(&ui->clipboard);
-	mui_utf8_insert(&ui->clipboard, 0, utf8, len);
-	mui_utf8_add(&ui->clipboard, 0);
+	mui_clipboard_clear(ui);
+	
+	uint8_t *buf = malloc(len + 1);
+	memcpy(buf, utf8, len);
+	buf[len] = 0;
+	mui_clipboard_set_flavor(ui, FCC('t','e','x','t'), buf, len + 1);
+	free(buf);
+
 	mui_window_action(
 			ui->menubar.window, MUI_CLIPBOARD_CHANGED, NULL);
 }
@@ -349,9 +486,14 @@ mui_clipboard_get(
 {
 	mui_window_action(
 			ui->menubar.window, MUI_CLIPBOARD_REQUEST, NULL);
-	if (len)
-		*len = ui->clipboard.count > 1 ? ui->clipboard.count - 1 : 0;
-	return ui->clipboard.count ? ui->clipboard.e : NULL;
+	size_t sz = 0;
+	const uint8_t *data = mui_clipboard_get_flavor(ui, FCC('t','e','x','t'), &sz);
+	if (data) {
+		if (len) *len = sz > 0 ? sz - 1 : 0;
+		return data;
+	}
+	if (len) *len = 0;
+	return NULL;
 }
 
 
@@ -424,8 +566,9 @@ mui_control_ref(
 		printf("%s Warning: ref %p %4.4s already in queue\n",
 				__func__, ref, (char*)&kind);
 		if (ref->control != control) {
-			printf("%s ERROR: ref %p control %p != %p\n",
-					__func__, ref, ref->control, control);
+			printf("%s ERROR: ref %p %4.4s control %p != %p\n",
+					__func__, ref, (char*)&kind,
+					ref->control, control);
 		}
 		return NULL;
 	}
@@ -488,4 +631,73 @@ mui_window_deref(
 {
 	ref->window = NULL;
 	mui_ref_deref(&ref->ref);
+}
+
+int
+mui_resource_load_from_mem(
+		mui_t *			ui,
+		const void *	data,
+		size_t 			size)
+{
+	if (!ui)
+		return -1;
+	if (fdt_check_header(data) != 0) {
+		fprintf(stderr, "mui: invalid fdt header\n");
+		return -1;
+	}
+	if (!ui->res_file) {
+		ui->res_file = mui_resource_file_load_from_mem(data, size);
+		return 0;
+	}
+	// Merge
+	size_t new_size = ui->res_file->size + size + 2048;
+	void *new_blob = malloc(new_size);
+	fdt_open_into(ui->res_file->fdt, new_blob, new_size);
+
+	int src_root = fdt_path_offset(data, "/");
+	int dst_root = fdt_path_offset(new_blob, "/");
+	if (src_root < 0 || dst_root < 0) {
+		fprintf(stderr, "mui: cannot find root node in resource file\n");
+		free(new_blob);
+		return -1;
+	}
+	mui_resource_copy_node_content_recursive(data, new_blob, src_root, dst_root);
+	fdt_pack(new_blob);
+
+	free(ui->res_file->fdt);
+	ui->res_file->fdt = new_blob;
+	ui->res_file->size = fdt_totalsize(new_blob);
+	return 0;
+}
+
+int
+mui_resource_load_from_file(
+		mui_t *			ui,
+		const char *	pathname)
+{
+	FILE *f = fopen(pathname, "rb");
+	if (!f) {
+		perror("mui_resource_load_from_file");
+		return -1;
+	}
+	fseek(f, 0, SEEK_END);
+	size_t size = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	void *data = malloc(size);
+	if (!data) {
+		fclose(f);
+		return -1;
+	}
+	fread(data, 1, size, f);
+	fclose(f);
+	int res = mui_resource_load_from_mem(ui, data, size);
+	free(data);
+	return res;
+}
+
+mui_resource_file_t *
+mui_get_resource(
+		mui_t *			ui)
+{
+	return ui->res_file;
 }

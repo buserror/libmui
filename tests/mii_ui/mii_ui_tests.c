@@ -112,6 +112,9 @@ _test_menubar_action(
 				case FCC('s','l','o','t'): {
 					mii_mui_configure_slots(g->ui, &g_machine_conf);
 				}	break;
+				case MII_MENU_JOYSTICK: {
+					mii_mui_configure_joystick(g->ui, &g_machine_conf.joystick);
+				}	break;
 				case FCC('l', 'r', 'u', 'n'): {
 					mii_mui_load_binary(g->ui, &g_loadbin_conf);
 				}	break;
@@ -147,7 +150,7 @@ _init(
 		struct mui_plug_t * plug,
 		mui_drawable_t * pix)
 {
-	mui_init(ui);
+	mui_init_with_map(ui, NULL);
 	ui->screen_size = pix->pix.size;
 	asprintf(&ui->pref_directory, "%s/.local/share/mii", getenv("HOME"));
 
@@ -157,22 +160,28 @@ _init(
 	mui_window_t * mbar = mui_menubar_new(ui);
 	mui_window_set_action(mbar, _test_menubar_action, g);
 
-	mui_menubar_add_menu(mbar, FCC('a','p','p','l'), m_color_apple_menu, 2);
+	mui_menubar_add_menu(mbar, FCC('a','p','p','l'), m_apple_menu, 2);
 	mui_menubar_add_simple(mbar, "File",
 								FCC('f','i','l','e'),
 								m_file_menu);
 	mui_menubar_add_simple(mbar, "Machine",
 								FCC('m','a','c','h'),
 								m_machine_menu);
+	mui_menubar_add_simple(mbar, "Video",
+								FCC('v','i','d','e'),
+								m_video_menu);
 	mui_menubar_add_simple(mbar, "CPU",
 								FCC('c','p','u','m'),
 								m_cpu_menu);
+
+//	mii_mui_configure_prefs(g->ui, &g_machine_conf);
 //	mii_mui_configure_slots(g->ui, &g_machine_conf);
 //	mii_mui_load_binary(g->ui, &g_loadbin_conf);
 //	mii_mui_load_1mbrom(g->ui, &g_machine_conf.slot[0].conf.rom1mb);
 //	mii_mui_load_2dsk(g->ui, &g_machine_conf.slot[0].conf.disk2, MII_2DSK_DISKII);
 //	mii_mui_about(g->ui);
 //	mii_mui_configure_ssc(g->ui, &g_machine_conf.slot[0].conf.ssc);
+	mii_mui_configure_joystick(g->ui, &g_machine_conf.joystick);
 
 #if 0
 	mui_alert(ui, C2_PT(0,0),
@@ -188,7 +197,7 @@ _init(
 				"hdv,po,2mg",
 				getenv("HOME"), 0);
 #endif
-#if 1
+#if 0
 	mui_stdfile_put(ui,
 				C2_PT(0, 0),
 				"Save file as:",

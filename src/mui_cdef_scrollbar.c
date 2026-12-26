@@ -10,6 +10,7 @@
 #include <stdlib.h>
 
 #include "mui.h"
+#include "mui_priv.h"
 #include "cg.h"
 
 enum {
@@ -70,8 +71,8 @@ mui_scrollbar_make_rects(
 	}
 	if (sb->max <= sb->visible) {
 		c2_rect_t z = {};
-		if (c->type == MUI_CONTROL_H_SCROLL)
-			printf("%s ZEROYING max %d visible %d\n", __func__, sb->max, sb->visible);
+	//	if (c->type == MUI_CONTROL_H_SCROLL)
+	//		printf("%s ZEROYING max %d visible %d\n", __func__, sb->max, sb->visible);
 		parts[MUI_SB_PART_THUMB] = z;
 		parts[MUI_SB_PART_PAGEUP] = z;
 		parts[MUI_SB_PART_PAGEDOWN] = z;
@@ -146,7 +147,7 @@ mui_scrollbar_draw(
 	cg_set_source_color(cg, &CG_COLOR(mui_control_color[c->state].frame));
 	cg_stroke(cg);
 
-	mui_font_t * icons = mui_font_find(win->ui, "icon_small");
+	mui_font_t * icons = mui_font_find(win->ui, "icon_small", 0);
 
 //	c2_rect_t parts[MUI_SB_PART_COUNT];
 //	mui_scrollbar_make_rects(c, parts);
@@ -261,6 +262,10 @@ _mui_scrollbar_part_click(
 		case MUI_SB_PART_PAGEUP:
 		case MUI_SB_PART_PAGEDOWN: {
 			int32_t offset = sb->page_step ? sb->page_step : sb->visible;
+			if (offset == 0)
+				offset = sb->max / 5;
+			if (offset == 0)
+				offset = 1;
 			_mui_scrollbar_scroll(c,
 					part == MUI_SB_PART_PAGEUP ? -offset : offset);
 		}	break;
@@ -421,6 +426,19 @@ mui_cdef_scrollbar(
 {
 	mui_scrollbar_control_t *sb = (mui_scrollbar_control_t *)c;
 	switch (what) {
+		case MUI_CDEF_GET_DESC: {
+			mui_cdef_default(c, what, param);
+			mui_cdef_desc_t *desc = param;
+			if (c->type == MUI_CONTROL_H_SCROLL)
+				strcpy(desc->compatible, "mui,scrollbar-h");
+			else
+				strcpy(desc->compatible, "mui,scrollbar-v");
+			return true;
+		}
+		case MUI_CDEF_SERIALIZE: {
+			mui_cdef_default(c, what, param);
+			return true;
+		}
 		case MUI_CDEF_INIT: {
 			mui_scrollbar_make_rects(c);
 			sb->visible = c->type == MUI_CONTROL_H_SCROLL ?
@@ -495,6 +513,24 @@ mui_scrollbar_set_page(
 	mui_scrollbar_control_t *sb = (mui_scrollbar_control_t *)c;
 	sb->page_step = page;
 	mui_control_inval(c);
+}
+void
+mui_scrollbar_set_visible(
+		mui_control_t * c,
+		uint32_t 		visible)
+{
+	mui_scrollbar_control_t *sb = (mui_scrollbar_control_t *)c;
+	sb->visible = visible;
+	mui_scrollbar_make_rects(c);
+	mui_control_inval(c);
+}
+void
+mui_scrollbar_set_line_step(
+		mui_control_t * c,
+		uint32_t 		step)
+{
+	mui_scrollbar_control_t *sb = (mui_scrollbar_control_t *)c;
+	sb->line_step = step;
 }
 
 mui_control_t *

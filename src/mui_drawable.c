@@ -16,7 +16,7 @@
 
 IMPLEMENT_C_ARRAY(mui_clip_stack);
 
-// create a new mui_draware of size w x h, bpp depth.
+// create a new mui_drawable of size w x h, bpp depth.
 // optionally allocate the pixels if pixels is NULL
 mui_drawable_t *
 mui_drawable_init(
@@ -68,9 +68,7 @@ mui_drawable_clear(
 	if (dr->pixman)
 		pixman_image_unref(dr->pixman);
 	dr->pixman = NULL;
-	for (uint i = 0; i < dr->clip.count; i++)
-		pixman_region32_fini(&dr->clip.e[i]);
-	mui_clip_stack_clear(&dr->clip);
+	mui_drawable_set_clip(dr, NULL);
 	if (dr->pix.pixels && dr->dispose_pixels)
 		free(dr->pix.pixels);
 	static const mui_pixmap_t zero = {};
@@ -89,6 +87,25 @@ mui_drawable_dispose(
 	mui_clip_stack_free(&dr->clip);
 	if (dr->dispose_drawable)
 		free(dr);
+}
+
+void
+mui_drawable_resize(
+		mui_drawable_t * dr,
+		c2_pt_t size)
+{
+	if (!dr)
+		return;
+	if (size.x == dr->pix.size.x && size.y == dr->pix.size.y)
+		return;
+	mui_pixmap_t save = dr->pix;
+	dr->dispose_pixels = 0;
+	mui_drawable_clear(dr);
+	save.size = size;
+	save.row_bytes = (uint32_t)((size.x * (save.bpp / 8)) + 3) & ~3;
+//	printf("resizing to %dx%d, row_bytes %d\n", size.x, size.y, save.row_bytes);
+	save.pixels = realloc(save.pixels, save.row_bytes * size.y);
+	dr->pix = save;
 }
 
 static struct cg_ctx_t *
@@ -118,6 +135,20 @@ mui_drawable_get_cg(
 {
 	if (!dr)
 		return NULL;
+
+	void * _hash = dr->pix.pixels + dr->pix.size.y * dr->pix.row_bytes;
+	if (dr->_pix_hash != _hash) {
+		dr->_pix_hash = _hash;
+		if (dr->pixman)
+			pixman_image_unref(dr->pixman);
+		dr->pixman = NULL;
+		if (dr->cg)
+			cg_destroy(dr->cg);
+		dr->cg = NULL;
+		if (dr->cg_surface)
+			cg_surface_destroy(dr->cg_surface);
+		dr->cg_surface = NULL;
+	}
 
 	if (dr->cg) {
 		// in case the pix structure had changed...
@@ -180,10 +211,15 @@ mui_drawable_get_pixman(
 	void * _hash = dr->pix.pixels + dr->pix.size.y * dr->pix.row_bytes;
 	if (dr->_pix_hash != _hash) {
 		dr->_pix_hash = _hash;
-		dr->_pix_hash = dr->pix.pixels + dr->pix.size.y * dr->pix.row_bytes;
 		if (dr->pixman)
 			pixman_image_unref(dr->pixman);
 		dr->pixman = NULL;
+		if (dr->cg)
+			cg_destroy(dr->cg);
+		dr->cg = NULL;
+		if (dr->cg_surface)
+			cg_surface_destroy(dr->cg_surface);
+		dr->cg_surface = NULL;
 	}
 //		return _pixman_updated_clip(dr);
 	if (dr->pixman)
@@ -257,6 +293,8 @@ mui_drawable_clip_push(
 	if (dr->clip.count == 0) {
 		pixman_region32_init_rect(&rg,
 				r->l, r->t, c2_rect_width(r), c2_rect_height(r));
+		pixman_region32_intersect_rect(&rg, &rg,
+				0, 0, dr->pix.size.x, dr->pix.size.y);
 	} else {
 		pixman_region32_intersect_rect(&rg, &dr->clip.e[dr->clip.count-1],
 				r->l, r->t, c2_rect_width(r), c2_rect_height(r));
@@ -279,6 +317,8 @@ mui_drawable_clip_push_region(
 	pixman_region32_t rg = {};
 	if (dr->clip.count == 0) {
 		pixman_region32_copy(&rg,  rgn);
+		pixman_region32_intersect_rect(&rg, &rg,
+				0, 0, dr->pix.size.x, dr->pix.size.y);
 	} else {
 		pixman_region32_intersect(&rg,  &dr->clip.e[dr->clip.count-1], rgn);
 	}
